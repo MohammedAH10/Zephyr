@@ -14,7 +14,7 @@ async def call_llm(state: AgentState) -> AgentState:
         {
             "role": "system",
             "content": "You are a helpful voice assistant. Respond concisely and naturally.",
-        }
+        },
         {"role": "user", "content": state["transcript"]},
     ]
 
