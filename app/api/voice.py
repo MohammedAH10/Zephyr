@@ -13,4 +13,4 @@ async def process_audio(file: UploadFile):
     transcript = await transcribe(audio_bytes, file.filename or "audio.wav")
     result = await agent.ainvoke({"transcript": transcript})
     response_audio = await text_to_speech(result["response"])
-    resturn Response(content=response_audio, media_type="audio/mpeg")
+    return Response(content=response_audio, media_type="audio/mpeg")

@@ -7,7 +7,7 @@ async def text_to_speech(text: str) -> bytes:
     audio = client.text_to_speech.convert(
         text=text,
         voice_id=settings.elevenlabs_voice_id,
-        model_id="eleven_monolingual_v1",
+        model_id=settings.elevenlabs_model_id,
         output_format="mp3_44100_128",
     )
     return b"".join(chunk for chunk in audio)

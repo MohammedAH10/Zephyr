@@ -1,11 +1,11 @@
 from typing import Literal
 
 from langgraph.graph import END, StateGraph
-from typing_extensions import TypeDict
+from typing import TypedDict
 
 from app.services.groq import generate_response
 
-class AgentState(TypeDict):
+class AgentState(TypedDict):
     transcript: str
     response: str
 
