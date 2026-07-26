@@ -12,11 +12,11 @@ async def transcribe(audio_bytes: bytes, filename: str = "audio.wav") -> str:
     )
     return transcription
 
-async def generate_response(messages: list[dict]) -> str:
+async def generate_response(message: list[dict]) -> str:
     completion = await client.chat.completions.create(
         model=settings.groq_llm_model,
-        messages=messages,
+        messages=message,
         temperature=0.7,
         max_tokens=1024,
     )
-    return completion.choices[0].messages.content or ""
+    return completion.choices[0].message.content or ""

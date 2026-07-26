@@ -10,7 +10,7 @@ class AgentState(TypedDict):
     response: str
 
 async def call_llm(state: AgentState) -> AgentState:
-    messages = [
+    message = [
         {
             "role": "system",
             "content": "You are a helpful voice assistant. Respond concisely and naturally.",
@@ -18,7 +18,7 @@ async def call_llm(state: AgentState) -> AgentState:
         {"role": "user", "content": state["transcript"]},
     ]
 
-    response = await generate_response(messages)
+    response = await generate_response(message)
     return {"response": response}
 
 def should_continue(state: AgentState) -> Literal["end"]:
