@@ -30,8 +30,8 @@ def _parse_arxiv(xml_text: str) -> list[dict]:
     items = []
 
     for entry in root.findall('atom:entry', ns):
-        title = (entry.findtext('atom:title', namespaces=ns or "").strip)
-        summary = (entry.findtext('atom:summary', namespaces=ns or "").strip)
+        title = (entry.findtext('atom:title', namespaces=ns or "").strip())
+        summary = (entry.findtext('atom:summary', namespaces=ns or "").strip())
         link = ""
 
         for link_node in entry.findall('atom:link', ns):
