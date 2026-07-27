@@ -59,7 +59,7 @@ def _parse_feed(source: str, feed_text: str) -> list[dict]:
             {
                 "source": source,
                 "title": entry.get("title", "").strip(),
-                "summary": entry.get("summary", "") or entry.get("description", "").strip()[:500],
+                "summary": (entry.get("summary", "") or entry.get("description", "")).strip()[:500],
                 "url": entry.get("link", ""),
             }
         )
