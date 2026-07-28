@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import numpy as np
 import onnxruntime as ort
 from huggingface_hub import hf_hub_download
@@ -17,7 +19,7 @@ class MiniLMOnnxEmbedder:
         )
 
         self.tokenizer = Tokenizer.from_file(tokenizer_path)
-        self.tokenizer.enable_truncation(max_length=settings.embedding_model_length)
+        self.tokenizer.enable_truncation(max_length=settings.embedding_max_length)
         self.tokenizer.enable_padding(
             lenght=settings.embedding_max_length,
             pad_id=0,

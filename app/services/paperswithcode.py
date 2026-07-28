@@ -1,9 +1,8 @@
-import asyncio
 from typing import Any
 
-import httpx
+from urllib3.util import url
 
-from app.core.config import settings
+from datasets import load_dataset
 
 
 def _value(obj: dict[str, Any], *keys: str, default: Any = "") -> Any:
@@ -14,163 +13,192 @@ def _value(obj: dict[str, Any], *keys: str, default: Any = "") -> Any:
     return default
 
 
-async def _get_json(client: httpx.AsyncClient, path: str, params: dict[str, Any] | None = None,) -> dict[str, Any]:
-    response = await client.get(path, params=params)
-    response.raise_for_status()
-    return response.json()
+def _match_query(paper: dict[str, Any], query: str | None) -> bool:
+    if not query:
+        return True
 
+    q = query.lower()
+    title = _value(paper, "title", "paper_title").lower()
+    abstract = _value(paper, "abstract").lower()
 
-async def _get_paginated(client: httpx.AsyncClient, path: str, limit: int = 20,) -> list[dict[str, Any]]:
-    data = await _get_json(
-        client,
-        path,
-        params={"page": 1, "items_per_page": min(limit, 50)},
+    return q in title or q in abstract
+
+def _guess_category(text: str) -> list[str]:
+    lowered = text.lower()
+
+    category_keywords = {
+        "Natural Language Processing": [
+            "language",
+            "llm",
+            "transformer",
+            "bert",
+            "gpt",
+            "token",
+            "nlp",
+            "translation",
+        ],
+        
+        "Computer Vision": [
+            "image",
+            "vision",
+            "object detection",
+            "segmentation",
+            "video",
+            "diffusion",
+            "cnn",
+            "visual",
+        ],
+
+        "Reinforcement Learning":[
+            "reinforcement",
+            "policy",
+            "reward",
+            "agent",
+            "rl",
+            "markov",
+            "Q-learning"
+        ],
+
+        "Speech": [
+            "speech",
+            "audio",
+            "voice",
+            "speaker",
+            "asr",
+            "tts"
+        ],
+
+        "Graph Machine Learning": [
+            "graph",
+            "node",
+            "edge",
+            "gnn",
+        ],
+
+        "Robotics": [
+            "robot",
+            "robotics",
+            "control",
+            "embodied",
+        ],
+
+        "Generative Models": [
+            "generative",
+            "diffusion",
+            "vae",
+            "gan",
+            "text-to-image",
+        ],
+    }
+
+    matches = []
+    for category, keywords in category_keywords.items():
+        if any(keyword in lowered for keyword in keywords):
+            matches.append(category)
+
+    return matches or ["Machine learning"]
+
+def _load_code_links(limit: int=5000) -> dict[str, list[dict[str, Any]]]:
+    links_by_arxiv_id: dict[str, list[dict[str, Any]]] = {}
+    links_by_title: dict[str, list[dict[str, Any]]] = {}
+
+    dataset = load_dataset(
+        "pwc-archive/links-between-paper-and-code",
+        split="train",
+        streaming=True,
     )
-    return data.get("results", [])[:limit]
 
+    for index, item in enumerate(dataset):
+        if index >=limit:
+            break
 
-def _repo_url(repo: dict[str, Any]) -> str:
-    url = _value(repo, "url", "repository_url", "github_url")
-    if url:
-        return url
+        arxiv_id = str(_value(item, "paper_arxiv_id", "arxiv_id")).strip()
+        title = str(_value(item, "paper_title", "title")).strip().lower()
+        repo_url = _value(item, "repo_url", "repository_url", url)
 
-    owner = _value(repo, "owner")
-    name = _value(repo, "name")
-    if owner and name:
-        return f"https://github.com/{owner}/{name}"
+        if not repo_url:
+            continue
 
-    return ""
+        repo = {
+            "url": repo_url,
+            "owner": "",
+            "name": "",
+            "framewor": "",
+            "stars": 0,
+            "is_official": bool(_value(item, "is_official", default=False)),
+        }
 
+        if arxiv_id:
+            links_by_arxiv_id.setdefault(arxiv_id, []).append(repo)
 
-def _paper_url(paper: dict[str, Any]) -> str:
-    url = _value(paper, "url", "paper_url")
-    if url:
-        return url
+        if title:
+            links_by_title.setdefault(title, []).append(repo)
 
-    paper_id = _value(paper, "id")
-    if paper_id:
-        return f"https://paperswithcode.com/paper/{paper_id}"
-
-    return ""
-
-
-def _extract_category_from_task(task: dict[str, Any]) -> str:
-    area = task.get("area")
-    if isinstance(area, dict):
-        return _value(area, "name", "full_name")
-
-    return _value(task, "area", "area_name")
+    links_by_arxiv_id['_by_title'] = links_by_title
+    return links_by_arxiv_id
 
 
 async def fetch_paperswithcode_papers(limit: int = 10, query: str | None = None,) -> list[dict[str, Any]]:
-    timeout = httpx.Timeout(40.0)
+    papers = []
+    code_links = _load_code_links()
 
-    async with httpx.AsyncClient(
-        base_url=settings.pwc_api_base_url,
-        timeout=timeout,
-        follow_redirects=True,
-    ) as client:
-        params: dict[str, Any] = {
-            "page": 1,
-            "items_per_page": min(limit, 50),
-        }
-        if query:
-            params["q"] = query
+    links_by_title = code_links.pop("_by_title", {})
 
-        try:
-            params["ordering"] = "-published"
-            data = await _get_json(client, "/papers/", params=params)
-        except Exception:
-            params.pop("ordering", None)
-            data = await _get_json(client, "/papers/", params=params)
-
-        papers = data.get("results", [])[:limit]
-
-        enriched = await asyncio.gather(
-            *[_enrich_paper(client, paper) for paper in papers],
-            return_exceptions=True,
-        )
-
-        output = []
-        for item in enriched:
-            if isinstance(item, Exception):
-                continue
-            output.append(item)
-
-        return output
-
-
-async def _enrich_paper(client: httpx.AsyncClient, paper: dict[str, Any],) -> dict[str, Any]:
-    paper_id = _value(paper, "id")
-    tasks: list[dict[str, Any]] = []
-    methods: list[dict[str, Any]] = []
-    repos: list[dict[str, Any]] = []
-
-    if paper_id:
-        results = await asyncio.gather(
-            _get_paginated(client, f"/papers/{paper_id}/tasks/", limit=20),
-            _get_paginated(client, f"/papers/{paper_id}/methods/", limit=20),
-            _get_paginated(client, f"/papers/{paper_id}/repositories/", limit=20),
-            return_exceptions=True,
-        )
-
-        if not isinstance(results[0], Exception):
-            tasks = results[0]
-        if not isinstance(results[1], Exception):
-            methods = results[1]
-        if not isinstance(results[2], Exception):
-            repos = results[2]
-
-    task_names = sorted(
-        {
-            _value(task, "name", "full_name")
-            for task in tasks
-            if _value(task, "name", "full_name")
-        }
+    dataset = load_dataset(
+        "pwc-archive/papers-with-abstracts",
+        split="train",
+        streaming=True,
     )
 
-    categories = sorted(
-        {
-            _extract_category_from_task(task)
-            for task in tasks
-            if _extract_category_from_task(task)
-        }
-    )
-
-    method_names = sorted(
-        {
-            _value(method, "name", "full_name")
-            for method in methods
-            if _value(method, "name", "full_name")
-        }
-    )
-
-    code_repos = []
-    for repo in repos:
-        url = _repo_url(repo)
-        if not url:
+    for item in dataset:
+        if not _match_query(item, query):
             continue
 
-        code_repos.append(
+        title = str(_value(item, "title", "paper_title")).strip()
+        abstract = str(_value(item, "abstract")).strip()
+        arxiv_id = str(_value(item, "arxiv_id", "paper_arxiv_id")).strip()
+
+        if not title:
+            continue
+
+        paper_url = _value(item, "paper_url", "url")
+        if not paper_url and arxiv_id:
+            paper_url = f"https://arxiv.org/abs/{arxiv_id}"
+
+        text_for_category = f"{title}\n{abstract}"
+        categories = _guess_category(text_for_category)
+
+        repos = []
+        if arxiv_id:
+            repos.extend(code_links.get(arxiv_id, []))
+
+        repos.extend(links_by_title.get(title.lower(), []))
+
+        seen_repo_urls = set()
+        deduped_repos = []
+        for repo in repos:
+            url = repo.get("url")
+            if not url or url in seen_repo_urls:
+                continue
+            seen_repo_urls.add(url)
+            deduped_repos.append(repo)
+
+        papers.append(
             {
-                "url": url,
-                "owner": _value(repo, "owner"),
-                "name": _value(repo, "name"),
-                "framework": _value(repo, "framework"),
-                "stars": _value(repo, "stars", default=0),
-                "is_official": bool(_value(repo, "is_official", default=False)),
+                "paper_id": arxiv_id or title.lower().replace(" ", "-")[:80],
+                "title": title,
+                "abstract": abstract,
+                "paper_url": paper_url,
+                "arxiv_id": arxiv_id,
+                "published_date": str(_value(item, "published", "date", "published_date")),
+                "categories": categories,
+                "tasks": categories,
+                "methods": [],
+                "code_repos": deduped_repos,
             }
         )
 
-    return {
-        "paper_id": paper_id,
-        "title": _value(paper, "title"),
-        "abstract": _value(paper, "abstract"),
-        "paper_url": _paper_url(paper),
-        "arxiv_id": _value(paper, "arxiv_id"),
-        "published_date": _value(paper, "published", "published_date", "date"),
-        "categories": categories,
-        "tasks": task_names,
-        "methods": method_names,
-        "code_repos": code_repos,
-    }
+        if len(papers) >= limit:
+            break
+
+    return papers
