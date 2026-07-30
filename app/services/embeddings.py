@@ -21,7 +21,7 @@ class MiniLMOnnxEmbedder:
         self.tokenizer = Tokenizer.from_file(tokenizer_path)
         self.tokenizer.enable_truncation(max_length=settings.embedding_max_length)
         self.tokenizer.enable_padding(
-            lenght=settings.embedding_max_length,
+            length=settings.embedding_max_length,
             pad_id=0,
             pad_token="[PAD]",
         )
@@ -47,15 +47,15 @@ class MiniLMOnnxEmbedder:
 
         token_type_ids = np.array(
             [encoding.type_ids for encoding in encodings],
-            dtype=np.int4,
+            dtype=np.int64,
         )
 
         inputs = {}
-        if "inputs_ids" in self.input_names:
-            inputs["inputs_ids"] = input_ids
+        if "input_ids" in self.input_names:
+            inputs["input_ids"] = input_ids
         if "attention_mask" in self.input_names:
             inputs["attention_mask"] = attention_mask
-        if "token_types_ids" in self.input_names:
+        if "token_type_ids" in self.input_names:
             inputs["token_type_ids"] = token_type_ids
 
         outputs = self.session.run(None, inputs)

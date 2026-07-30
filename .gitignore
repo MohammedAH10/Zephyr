@@ -12,3 +12,6 @@ wheels/
 
 # responses/
 ppwcplan.md
+
+# Local generated intelligence/vector stores
+data/

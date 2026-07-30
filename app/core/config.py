@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     elevenlabs_voice_id: str = "GB4oPxmwkZ8ej4qNF56p"
     elevenlabs_model_id: str = "eleven_v3"
 
+    intelligence_db_path: str = "./data/intelligence.sqlite3"
+
     pwc_api_base_url: str = "https://paperswithcode.com/api/v1"
 
     vector_db_path: str = "./data/vector_db"

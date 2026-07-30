@@ -4,7 +4,8 @@ from langgraph.graph import END, StateGraph
 
 from app.services.groq import generate_response
 from app.services.news import fetch_latest_ai_news, format_sources_for_llm
-from app.services.research_retrieval import format_research_context, search_research
+from app.services.research_loop import format_intelligence_context
+from app.services.research_store import research_store
 
 OFFER_MESSAGE = (
     "I've picked up some of the latest developments in AI, ML, and tech in general. "
@@ -20,8 +21,7 @@ class AgentState(TypedDict, total=False):
     transcript: str
     intent: str
     sources: list[dict]
-    research_results: list[dict]
-    research_context: str
+    intelligence_context: str
     response: str
 
 def classify_intent(transcript: str) -> str:
@@ -30,10 +30,19 @@ def classify_intent(transcript: str) -> str:
     if not text:
         return "offer"
 
-    research_keywords = [
+    intelligence_keywords = [
         "paper",
         "papers",
         "research",
+        "intelligence",
+        "what did you find",
+        "anything important",
+        "important update",
+        "recent research",
+        "latest research",
+        "trend",
+        "timeline",
+        "concept",
         "implementation",
         "implement",
         "code",
@@ -73,8 +82,8 @@ def classify_intent(transcript: str) -> str:
 
     if any(keyword in text for keyword in schedule_keywords):
         return "schedule"
-    if any(keyword in text for keyword in research_keywords):
-        return "research"
+    if any(keyword in text for keyword in intelligence_keywords):
+        return "intelligence"
     if any(keyword in text for keyword in report_keywords):
         return "report"
     if any(keyword in text for keyword in offer_keywords):
@@ -130,23 +139,24 @@ async def summarize_briefing(state: AgentState) -> AgentState:
     response = await generate_response(message, max_tokens=1800)
     return {"response": response}
 
-async def retrieve_research(state: AgentState) -> AgentState:
+async def retrieve_intelligence(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
-    results = search_research(transcript, limit=5)
-    return {
-        "research_results": results,
-        "research_context": format_research_context(results),
-    }
+    results = research_store.search(transcript, limit=5)
 
-async def research_response(state: AgentState) -> AgentState:
-    context = state.get("research_context", "")
+    if not results and any(word in transcript.lower() for word in ["today", "latest", "recent", "important"]):
+        results = research_store.important(limit=5, min_score=0.0)
+
+    return {"intelligence_context": format_intelligence_context(results)}
+
+async def intelligence_response(state: AgentState) -> AgentState:
+    context = state.get("intelligence_context", "")
     transcript = state.get("transcript", "")
 
     if not context:
         return {
             "response": (
-                "I don't have indexed Papers with Code research material yet. "
-                "Run the research ingestion first, then ask me again about the paper or implementation."
+                "I don't have processed research intelligence yet. "
+                "Run the intelligence loop first, then ask me again about recent research or implementation details."
             )
         }
 
@@ -154,9 +164,9 @@ async def research_response(state: AgentState) -> AgentState:
         {
             "role": "system",
             "content": (
-                "You are Zephyr, a research co-study voice assistant. "
-                "Use the retrieved Papers with Code context as your source of truth. "
-                "Help the user understand the paper, implementation, methods, and code repositories. "
+                "You are Zephyr, a research intelligence voice assistant. "
+                "Use the retrieved intelligence records as your source of truth. "
+                "Help the user understand recent AI research, implementation relevance, concepts, and practical next steps. "
                 "Mention paper titles and available repositories when useful. "
                 "Do not invent implementation details that are not in the retrieved context. "
                 "If the evidence is weak, say what is missing. "
@@ -167,7 +177,7 @@ async def research_response(state: AgentState) -> AgentState:
             "role": "user",
             "content": (
                 f"User question:\n{transcript}\n\n"
-                f"Retrieved research context:\n{context}"
+                f"Retrieved intelligence context:\n{context}"
             ),
         },
     ]
@@ -182,7 +192,9 @@ async def general_chat(state: AgentState) -> AgentState:
             "content": (
                 "You are Zephyr, a helpful voice assistant. "
                 "Respond concisely and naturally. "
-                "If the user seems interested in AI news, you may offer a briefing."
+                "If the user seems interested in AI news, you may offer a briefing. "
+                "If the user asks about research intelligence, recent papers, concepts, trends, or implementation details, "
+                "tell them to run the intelligence loop if no processed records are available."
             ),
         },
         {"role": "user", "content": state.get("transcript", "")},
@@ -190,7 +202,7 @@ async def general_chat(state: AgentState) -> AgentState:
     response = await generate_response(message)
     return {"response": response}
 
-def route_by_intent(state: AgentState) -> Literal["offer", "report", "schedule", "chat"]:
+def route_by_intent(state: AgentState) -> Literal["offer", "report", "schedule", "chat", "intelligence"]:
     return state["intent"]  # type: ignore[return-value]
 
 workflow = StateGraph(AgentState)
@@ -200,8 +212,8 @@ workflow.add_node("offer_briefing", offer_briefing)
 workflow.add_node("fetch_sources", fetch_sources)
 workflow.add_node("summarize_briefing", summarize_briefing)
 workflow.add_node("handle_schedule", handle_schedule)
-workflow.add_node("retrieve_research", retrieve_research)
-workflow.add_node("research_response", research_response)
+workflow.add_node("retrieve_intelligence", retrieve_intelligence)
+workflow.add_node("intelligence_response", intelligence_response)
 workflow.add_node("general_chat", general_chat)
 
 workflow.set_entry_point("detect_intent")
@@ -213,7 +225,7 @@ workflow.add_conditional_edges(
         "offer": "offer_briefing",
         "report": "fetch_sources",
         "schedule": "handle_schedule",
-        "research": "retrieve_research",
+        "intelligence": "retrieve_intelligence",
         "chat": "general_chat",
     },
 )
@@ -222,8 +234,8 @@ workflow.add_edge("offer_briefing", END)
 workflow.add_edge("fetch_sources", "summarize_briefing")
 workflow.add_edge("summarize_briefing", END)
 workflow.add_edge("handle_schedule", END)
-workflow.add_edge("retrieve_research", "research_response")
-workflow.add_edge("research_response", END)
+workflow.add_edge("retrieve_intelligence", "intelligence_response")
+workflow.add_edge("intelligence_response", END)
 workflow.add_edge("general_chat", END)
 
 agent = workflow.compile()
