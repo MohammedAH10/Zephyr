@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+<!-- STITCH_THREEJS_START:ANIMATION_12 class="fixed inset-0 w-full h-full bg-transparent" -->
+<div class="fixed inset-0 w-full h-full bg-transparent" style="display:block;">
+<script src="https://ajax.googleapis.com/ajax/libs/threejs/r125/three.min.js"></script>
+<div id="threejs-container-ANIMATION_12" style="width:100%;height:100%"></div>
+<script>
+(function() {
+  const container = document.getElementById('threejs-container-ANIMATION_12');
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  
+const width = container.clientWidth || window.innerWidth;
+const height = container.clientHeight || window.innerHeight;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+camera.position.z = 5;
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setSize(width, height);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+// Lights
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+scene.add(ambientLight);
+const pointLight = new THREE.PointLight(0xff00ff, 1);
+pointLight.position.set(5, 5, 5);
+scene.add(pointLight);
+const blueLight = new THREE.PointLight(0x00ffff, 1);
+blueLight.position.set(-5, -5, 5);
+scene.add(blueLight);
+
+// Geometries for morphing
+const cubeGeo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+const pyramidGeo = new THREE.ConeGeometry(0.5, 0.8, 4);
+const prismGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 3);
+
+// Material: Liquid Glass (Refractive/Translucent look)
+const glassMaterial = new THREE.MeshPhongMaterial({
+  color: 0xffffff,
+  specular: 0xffffff,
+  shininess: 100,
+  transparent: true,
+  opacity: 0.4,
+  side: THREE.DoubleSide,
+  flatShading: false
+});
+
+// Group to hold the "cube"
+const cubeGroup = new THREE.Group();
+scene.add(cubeGroup);
+
+const blocks = [];
+const spacing = 1.1;
+
+// Create 3x3x3 grid of blocks
+for (let x = -1; x <= 1; x++) {
+  for (let y = -1; y <= 1; y++) {
+    for (let z = -1; z <= 1; z++) {
+      const mesh = new THREE.Mesh(cubeGeo.clone(), glassMaterial.clone());
+      mesh.position.set(x * spacing, y * spacing, z * spacing);
+      
+      // Random animation metadata
+      mesh.userData = {
+        rotSpeed: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.05,
+          (Math.random() - 0.5) * 0.05,
+          (Math.random() - 0.5) * 0.05
+        ),
+        morphTarget: 0, // 0: cube, 1: pyramid, 2: prism
+        morphTime: Math.random() * Math.PI * 2,
+        morphSpeed: 0.2 + Math.random() * 0.5
+      };
+      
+      blocks.push(mesh);
+      cubeGroup.add(mesh);
+    }
+  }
+}
+
+function animate(t) {
+  requestAnimationFrame(animate);
+  const time = t * 0.001;
+
+  blocks.forEach((block, i) => {
+    // Independent Rotation
+    block.rotation.x += block.userData.rotSpeed.x;
+    block.rotation.y += block.userData.rotSpeed.y;
+    block.rotation.z += block.userData.rotSpeed.z;
+
+    // Shape Morphing Simulation (Swapping geometries based on time)
+    // In a real morph, we'd use morphTargets, but for discrete shape shifts:
+    const cycle = Math.floor((time + block.userData.morphTime) * 0.5) % 3;
+    if (cycle !== block.userData.morphTarget) {
+      block.userData.morphTarget = cycle;
+      if (cycle === 0) block.geometry = cubeGeo;
+      else if (cycle === 1) block.geometry = pyramidGeo;
+      else block.geometry = prismGeo;
+    }
+
+    // Floating effect
+    block.position.y += Math.sin(time + i) * 0.002;
+    
+    // Pulsing color/opacity
+    block.material.opacity = 0.3 + Math.sin(time * 2 + i) * 0.1;
+    block.material.color.setHSL(0.8 + Math.sin(time * 0.5) * 0.1, 0.8, 0.6);
+  });
+
+  // Overall group rotation
+  cubeGroup.rotation.y += 0.005;
+  cubeGroup.rotation.x += 0.002;
+
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);
+
+window.addEventListener('resize', () => {
+  const w = container.clientWidth || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+
+})();
+</script>
+</div>
+<!-- STITCH_THREEJS_END:ANIMATION_12 -->
+</body>
+</html>

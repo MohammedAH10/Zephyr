@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600&amp;family=Sora:wght@600;700&amp;family=Geist:wght@600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "background": "#131314",
+                        "surface-dim": "#131314",
+                        "on-primary-container": "#626363",
+                        "on-tertiary": "#490080",
+                        "inverse-primary": "#5d5f5f",
+                        "surface": "#131314",
+                        "on-tertiary-fixed-variant": "#6900b3",
+                        "surface-container-lowest": "#0e0e0f",
+                        "primary": "#fdfdfc",
+                        "secondary": "#c0c1ff",
+                        "tertiary-container": "#efd8ff",
+                        "secondary-fixed": "#e1e0ff",
+                        "on-primary-fixed-variant": "#454747",
+                        "primary-fixed-dim": "#c6c6c6",
+                        "secondary-container": "#3131c0",
+                        "on-primary": "#2f3131",
+                        "on-tertiary-container": "#8932d7",
+                        "on-error-container": "#ffdad6",
+                        "tertiary-fixed": "#f0dbff",
+                        "surface-bright": "#3a393a",
+                        "on-surface": "#e5e2e3",
+                        "surface-variant": "#353436",
+                        "surface-container-low": "#1c1b1c",
+                        "on-secondary-fixed-variant": "#2f2ebe",
+                        "inverse-on-surface": "#313031",
+                        "primary-fixed": "#e2e2e2",
+                        "tertiary-fixed-dim": "#ddb7ff",
+                        "secondary-fixed-dim": "#c0c1ff",
+                        "outline": "#8e9192",
+                        "on-tertiary-fixed": "#2c0051",
+                        "outline-variant": "#444748",
+                        "surface-tint": "#c6c6c6",
+                        "inverse-surface": "#e5e2e3",
+                        "on-error": "#690005",
+                        "on-secondary-container": "#b0b2ff",
+                        "on-primary-fixed": "#1a1c1c",
+                        "on-secondary": "#1000a9",
+                        "tertiary": "#fffcff",
+                        "surface-container-highest": "#353436",
+                        "on-secondary-fixed": "#07006c",
+                        "error-container": "#93000a",
+                        "error": "#ffb4ab",
+                        "on-surface-variant": "#c4c7c8",
+                        "on-background": "#e5e2e3",
+                        "surface-container": "#201f20",
+                        "primary-container": "#e0e0e0",
+                        "surface-container-high": "#2a2a2b"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                    "spacing": {
+                        "orb-size-lg": "320px",
+                        "unit": "8px",
+                        "container-padding-mobile": "24px",
+                        "orb-size-sm": "48px",
+                        "gutter": "24px",
+                        "container-padding-desktop": "64px"
+                    },
+                    "fontFamily": {
+                        "body-md": ["Plus Jakarta Sans"],
+                        "headline-lg": ["Sora"],
+                        "headline-lg-mobile": ["Sora"],
+                        "headline-xl": ["Sora"],
+                        "body-sm": ["Plus Jakarta Sans"],
+                        "label-caps": ["Geist"]
+                    },
+                    "fontSize": {
+                        "body-md": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+                        "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+                        "headline-lg-mobile": ["24px", { "lineHeight": "32px", "fontWeight": "600" }],
+                        "headline-xl": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+                        "body-sm": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+                        "label-caps": ["12px", { "lineHeight": "16px", "letterSpacing": "0.1em", "fontWeight": "600" }]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        body {
+            background-color: #131314;
+            color: #e5e2e3;
+            overflow-x: hidden;
+        }
+
+        .orb-glow-container {
+            position: relative;
+            filter: drop-shadow(0 0 40px rgba(99, 102, 241, 0.3));
+        }
+
+        .glass-panel {
+            backdrop-filter: blur(20px);
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .glass-button {
+            backdrop-filter: blur(12px);
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .glass-button:hover {
+            background: rgba(255, 255, 255, 0.15);
+            border-color: rgba(255, 255, 255, 0.25);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+        }
+
+        .orb-animation-container {
+            width: var(--orb-size-lg);
+            height: var(--orb-size-lg);
+        }
+
+        @media (max-width: 768px) {
+            .orb-animation-container {
+                width: 240px;
+                height: 240px;
+            }
+        }
+
+        .pulse {
+            animation: orb-pulse 4s ease-in-out infinite;
+        }
+
+        @keyframes orb-pulse {
+            0%, 100% { transform: scale(1); opacity: 0.9; }
+            50% { transform: scale(1.05); opacity: 1; }
+        }
+
+        .ethereal-bg {
+            background: radial-gradient(circle at center, rgba(99, 102, 241, 0.08) 0%, transparent 70%);
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+        }
+    </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+</head>
+<body class="font-body-md text-body-md antialiased">
+<div class="ethereal-bg"></div>
+<!-- Background Animation (Behind UI) -->
+<!-- STITCH_THREEJS_START:ANIMATION_12 class="absolute inset-0 w-full h-full bg-transparent" -->
+<div class="absolute inset-0 w-full h-full bg-transparent" style="display:block;">
+<script src="https://ajax.googleapis.com/ajax/libs/threejs/r125/three.min.js"></script>
+<div id="threejs-container-ANIMATION_12" style="width:100%;height:100%"></div>
+<script>
+(function() {
+  const container = document.getElementById('threejs-container-ANIMATION_12');
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  
+const width = container.clientWidth || window.innerWidth;
+const height = container.clientHeight || window.innerHeight;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+camera.position.z = 5;
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setSize(width, height);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+// Lights
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+scene.add(ambientLight);
+const pointLight = new THREE.PointLight(0xff00ff, 1);
+pointLight.position.set(5, 5, 5);
+scene.add(pointLight);
+const blueLight = new THREE.PointLight(0x00ffff, 1);
+blueLight.position.set(-5, -5, 5);
+scene.add(blueLight);
+
+// Geometries for morphing
+const cubeGeo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+const pyramidGeo = new THREE.ConeGeometry(0.5, 0.8, 4);
+const prismGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 3);
+
+// Material: Liquid Glass (Refractive/Translucent look)
+const glassMaterial = new THREE.MeshPhongMaterial({
+  color: 0xffffff,
+  specular: 0xffffff,
+  shininess: 100,
+  transparent: true,
+  opacity: 0.4,
+  side: THREE.DoubleSide,
+  flatShading: false
+});
+
+// Group to hold the "cube"
+const cubeGroup = new THREE.Group();
+scene.add(cubeGroup);
+
+const blocks = [];
+const spacing = 1.1;
+
+// Create 3x3x3 grid of blocks
+for (let x = -1; x <= 1; x++) {
+  for (let y = -1; y <= 1; y++) {
+    for (let z = -1; z <= 1; z++) {
+      const mesh = new THREE.Mesh(cubeGeo.clone(), glassMaterial.clone());
+      mesh.position.set(x * spacing, y * spacing, z * spacing);
+      
+      // Random animation metadata
+      mesh.userData = {
+        rotSpeed: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.05,
+          (Math.random() - 0.5) * 0.05,
+          (Math.random() - 0.5) * 0.05
+        ),
+        morphTarget: 0, // 0: cube, 1: pyramid, 2: prism
+        morphTime: Math.random() * Math.PI * 2,
+        morphSpeed: 0.2 + Math.random() * 0.5
+      };
+      
+      blocks.push(mesh);
+      cubeGroup.add(mesh);
+    }
+  }
+}
+
+function animate(t) {
+  requestAnimationFrame(animate);
+  const time = t * 0.001;
+
+  blocks.forEach((block, i) => {
+    // Independent Rotation
+    block.rotation.x += block.userData.rotSpeed.x;
+    block.rotation.y += block.userData.rotSpeed.y;
+    block.rotation.z += block.userData.rotSpeed.z;
+
+    // Shape Morphing Simulation (Swapping geometries based on time)
+    // In a real morph, we'd use morphTargets, but for discrete shape shifts:
+    const cycle = Math.floor((time + block.userData.morphTime) * 0.5) % 3;
+    if (cycle !== block.userData.morphTarget) {
+      block.userData.morphTarget = cycle;
+      if (cycle === 0) block.geometry = cubeGeo;
+      else if (cycle === 1) block.geometry = pyramidGeo;
+      else block.geometry = prismGeo;
+    }
+
+    // Floating effect
+    block.position.y += Math.sin(time + i) * 0.002;
+    
+    // Pulsing color/opacity
+    block.material.opacity = 0.3 + Math.sin(time * 2 + i) * 0.1;
+    block.material.color.setHSL(0.8 + Math.sin(time * 0.5) * 0.1, 0.8, 0.6);
+  });
+
+  // Overall group rotation
+  cubeGroup.rotation.y += 0.005;
+  cubeGroup.rotation.x += 0.002;
+
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);
+
+window.addEventListener('resize', () => {
+  const w = container.clientWidth || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+
+})();
+</script>
+</div>
+<!-- STITCH_THREEJS_END:ANIMATION_12 -->
+<!-- Top Navigation -->
+<nav class="fixed top-0 w-full z-50 flex justify-between items-center px-6 h-16 backdrop-blur-md border-b border-white/10 shadow-[0_0_20px_rgba(99,102,241,0.1)]">
+<div class="flex items-center gap-4">
+<button class="material-symbols-outlined text-primary hover:bg-white/10 transition-colors p-2 rounded-full active:scale-95 duration-200">menu</button>
+<span class="font-headline-lg-mobile text-headline-lg-mobile md:font-headline-lg md:text-headline-lg text-primary tracking-widest font-bold">AURA</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="material-symbols-outlined text-primary hover:bg-white/10 transition-colors p-2 rounded-full active:scale-95 duration-200">settings</button>
+</div>
+</nav>
+<!-- Main Canvas -->
+<main class="relative min-h-screen flex flex-col items-center justify-center pt-16 pb-32 px-6 overflow-hidden">
+<!-- VUI Centerpiece -->
+<div class="relative flex flex-col items-center gap-12 z-10 w-full max-w-4xl">
+<!-- The Matrix Container -->
+<div class="orb-glow-container pulse">
+<div class="orb-animation-container rounded-full overflow-hidden shadow-[inset_0_0_50px_rgba(255,255,255,0.1)] flex items-center justify-center">
+<!-- Content area remains for centering, but scene is full background now -->
+</div>
+</div>
+<!-- Contextual Text -->
+<div class="text-center space-y-2">
+<p class="font-headline-lg-mobile text-headline-lg-mobile md:font-headline-lg md:text-headline-lg text-primary/80 animate-pulse">I'm listening...</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant/60 tracking-wider">AURA PRO INTELLIGENCE MATRIX</p>
+</div>
+<!-- Suggestion Chips -->
+<div class="flex flex-wrap justify-center gap-4 mt-8">
+<button class="glass-button px-8 py-3 rounded-full flex items-center gap-3">
+<span class="material-symbols-outlined text-secondary text-[20px]">cloud</span>
+<span class="font-label-caps text-label-caps text-primary">What's the weather?</span>
+</button>
+<button class="glass-button px-8 py-3 rounded-full flex items-center gap-3">
+<span class="material-symbols-outlined text-secondary text-[20px]">auto_awesome</span>
+<span class="font-label-caps text-label-caps text-primary">Tell me a joke</span>
+</button>
+</div>
+</div>
+<!-- Background Decorative Elements -->
+<div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-secondary/5 blur-[120px] rounded-full pointer-events-none"></div>
+</main>
+<!-- Bottom Navigation -->
+<nav class="fixed bottom-0 left-0 w-full z-50 flex justify-around items-center px-6 pb-8 pt-4 backdrop-blur-xl border-t border-white/10 shadow-[0_-10px_40px_rgba(0,0,0,0.5)]">
+<a class="flex flex-col items-center justify-center text-on-surface-variant opacity-60 hover:opacity-100 hover:text-primary transition-all active:scale-90 duration-300" href="#">
+<span class="material-symbols-outlined mb-1">history</span>
+<span class="font-label-caps text-label-caps">History</span>
+</a>
+<a class="flex flex-col items-center justify-center text-primary bg-white/10 rounded-xl px-4 py-2 shadow-[0_0_15px_rgba(192,193,255,0.3)] transition-all active:scale-90 duration-300" href="#">
+<span class="material-symbols-outlined mb-1" style="font-variation-settings: 'FILL' 1;">mic</span>
+<span class="font-label-caps text-label-caps">Listen</span>
+</a>
+<a class="flex flex-col items-center justify-center text-on-surface-variant opacity-60 hover:opacity-100 hover:text-primary transition-all active:scale-90 duration-300" href="#">
+<span class="material-symbols-outlined mb-1">person_outline</span>
+<span class="font-label-caps text-label-caps">Profile</span>
+</a>
+</nav>
+<script>
+        // Micro-interactions for the Matrix Core
+        const core = document.querySelector('.orb-animation-container');
+        
+        document.body.addEventListener('mousemove', (e) => {
+            const xAxis = (window.innerWidth / 2 - e.pageX) / 45;
+            const yAxis = (window.innerHeight / 2 - e.pageY) / 45;
+            if(core) {
+                core.parentElement.style.transform = `rotateY(${xAxis}deg) rotateX(${yAxis}deg)`;
+            }
+        });
+
+        // Simulating focus detection with subtle scale changes
+        let scale = 1;
+        let direction = 1;
+        
+        setInterval(() => {
+            if (scale >= 1.05) direction = -1;
+            if (scale <= 1) direction = 1;
+            scale += 0.002 * direction;
+            if(core) core.style.transform = `scale(${scale})`;
+        }, 30);
+    </script>
+</body></html>

@@ -1,13 +1,35 @@
+import io
+import wave
+
 from elevenlabs.client import ElevenLabs
+
 from app.core.config import settings
 
 client = ElevenLabs(api_key=settings.elevenlabs_api_key)
 
-async def text_to_speech(text: str) -> bytes:
+
+def _pcm_to_wav(pcm: bytes, sample_rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(pcm)
+    return buf.getvalue()
+
+
+async def text_to_speech(text: str) -> tuple[bytes, str]:
+    output_format = settings.elevenlabs_output_format
     audio = client.text_to_speech.convert(
         text=text,
         voice_id=settings.elevenlabs_voice_id,
         model_id=settings.elevenlabs_model_id,
-        output_format="mp3_44100_128",
+        output_format=output_format,
     )
-    return b"".join(chunk for chunk in audio)
+    raw = b"".join(chunk for chunk in audio)
+
+    if output_format.startswith("pcm_"):
+        sample_rate = int(output_format.split("_")[1])
+        return _pcm_to_wav(raw, sample_rate), "audio/wav"
+
+    return raw, "audio/mpeg"

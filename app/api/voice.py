@@ -6,7 +6,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from app.services.groq import transcribe
 from app.services.elevenlabs import text_to_speech
-from app.services.realtime_voice import DirectedSpeechGate, RealtimeVad, pcm16_to_wav_bytes
+from app.services.realtime_voice import DirectedSpeechDecision, DirectedSpeechGate, RealtimeVad, pcm16_to_wav_bytes
 from graph.agent import agent
 
 router = APIRouter(prefix="/voice", tags=["voice"])
@@ -14,8 +14,8 @@ router = APIRouter(prefix="/voice", tags=["voice"])
 @router.get("/briefing-offer")
 async def briefing_offer():
     result = await agent.ainvoke({"transcript": "", "intent": "", "sources": [], "response": ""})
-    response_audio = await text_to_speech(result["response"])
-    return Response(content=response_audio, media_type="audio/mpeg")
+    response_audio, media_type = await text_to_speech(result["response"])
+    return Response(content=response_audio, media_type=media_type)
 
 @router.post("/process")
 async def process_audio(file: UploadFile):
@@ -29,8 +29,8 @@ async def process_audio(file: UploadFile):
             "response": "",
         }
     )
-    response_audio = await text_to_speech(result["response"])
-    return Response(content=response_audio, media_type="audio/mpeg")
+    response_audio, media_type = await text_to_speech(result["response"])
+    return Response(content=response_audio, media_type=media_type)
 
 
 @router.websocket("/realtime")
@@ -49,28 +49,16 @@ async def realtime_voice(websocket: WebSocket):
         }
     )
 
-    async def process_turn(audio_pcm: bytes, duration_ms: int, reason: str) -> None:
-        if duration_ms < 250:
-            await websocket.send_json(
-                {
-                    "type": "ignored",
-                    "reason": "too_short",
-                    "duration_ms": duration_ms,
-                }
+    async def handle_transcript(transcript: str, directed: bool = False) -> None:
+        decision = (
+            directed_gate.evaluate(transcript) if not directed
+            else DirectedSpeechDecision(
+                accepted=True,
+                reason="text_prompt",
+                transcript=transcript,
+                cleaned_transcript=" ".join((transcript or "").split()),
             )
-            return
-
-        await websocket.send_json(
-            {
-                "type": "speech_ended",
-                "duration_ms": duration_ms,
-                "reason": reason,
-            }
         )
-
-        wav_bytes = pcm16_to_wav_bytes(audio_pcm, vad.sample_rate)
-        transcript = (await transcribe(wav_bytes, "realtime.wav")).strip()
-        decision = directed_gate.evaluate(transcript)
 
         await websocket.send_json(
             {
@@ -101,7 +89,7 @@ async def realtime_voice(websocket: WebSocket):
             }
         )
         response_text = result["response"]
-        response_audio = await text_to_speech(response_text)
+        response_audio, media_type = await text_to_speech(response_text)
 
         await websocket.send_json(
             {
@@ -112,10 +100,33 @@ async def realtime_voice(websocket: WebSocket):
         await websocket.send_json(
             {
                 "type": "response_audio",
-                "media_type": "audio/mpeg",
+                "media_type": media_type,
                 "audio_base64": base64.b64encode(response_audio).decode("ascii"),
             }
         )
+
+    async def process_turn(audio_pcm: bytes, duration_ms: int, reason: str) -> None:
+        if duration_ms < 250:
+            await websocket.send_json(
+                {
+                    "type": "ignored",
+                    "reason": "too_short",
+                    "duration_ms": duration_ms,
+                }
+            )
+            return
+
+        await websocket.send_json(
+            {
+                "type": "speech_ended",
+                "duration_ms": duration_ms,
+                "reason": reason,
+            }
+        )
+
+        wav_bytes = pcm16_to_wav_bytes(audio_pcm, vad.sample_rate)
+        transcript = (await transcribe(wav_bytes, "realtime.wav")).strip()
+        await handle_transcript(transcript)
 
     try:
         while True:
@@ -146,6 +157,14 @@ async def realtime_voice(websocket: WebSocket):
                         await process_turn(turn.audio_pcm, turn.duration_ms, turn.reason)
                 elif payload.get("type") == "ping":
                     await websocket.send_json({"type": "pong"})
+                elif payload.get("type") == "prompt":
+                    text = (payload.get("text") or "").strip()
+                    if not text:
+                        await websocket.send_json(
+                            {"type": "error", "message": "Prompt text is empty"}
+                        )
+                        continue
+                    await handle_transcript(text, directed=True)
                 else:
                     await websocket.send_json(
                         {

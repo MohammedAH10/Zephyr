@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str
     elevenlabs_voice_id: str = "GB4oPxmwkZ8ej4qNF56p"
     elevenlabs_model_id: str = "eleven_v3"
+    elevenlabs_output_format: str = "mp3_44100_128"
 
     intelligence_db_path: str = "./data/intelligence.sqlite3"
 
