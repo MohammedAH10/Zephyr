@@ -9,6 +9,7 @@ async def transcribe(audio_bytes: bytes, filename: str = "audio.wav") -> str:
         file=(filename, audio_bytes),
         model=settings.groq_stt_model,
         response_format="text",
+        timeout=45,
     )
     return transcription
 
@@ -18,5 +19,6 @@ async def generate_response(message: list[dict], max_tokens: int = 1024) -> str:
         messages=message,
         temperature=0.7,
         max_tokens=max_tokens,
+        timeout=60,
     )
     return completion.choices[0].message.content or ""

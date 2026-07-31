@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 
@@ -39,6 +40,13 @@ async def realtime_voice(websocket: WebSocket):
 
     vad = RealtimeVad()
     directed_gate = DirectedSpeechGate()
+    active_turn: dict = {"task": None}
+
+    async def safe_send(payload: dict) -> None:
+        try:
+            await websocket.send_json(payload)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
 
     await websocket.send_json(
         {
@@ -60,7 +68,7 @@ async def realtime_voice(websocket: WebSocket):
             )
         )
 
-        await websocket.send_json(
+        await safe_send(
             {
                 "type": "transcript",
                 "text": transcript,
@@ -71,7 +79,7 @@ async def realtime_voice(websocket: WebSocket):
         )
 
         if not decision.accepted:
-            await websocket.send_json(
+            await safe_send(
                 {
                     "type": "ignored",
                     "reason": decision.reason,
@@ -80,24 +88,33 @@ async def realtime_voice(websocket: WebSocket):
             )
             return
 
-        result = await agent.ainvoke(
-            {
-                "transcript": decision.cleaned_transcript,
-                "intent": "",
-                "sources": [],
-                "response": "",
-            }
-        )
-        response_text = result["response"]
-        response_audio, media_type = await text_to_speech(response_text)
+        try:
+            result = await agent.ainvoke(
+                {
+                    "transcript": decision.cleaned_transcript,
+                    "intent": "",
+                    "sources": [],
+                    "response": "",
+                }
+            )
+            response_text = result["response"]
+        except Exception as exc:
+            await safe_send({"type": "error", "message": str(exc)})
+            return
 
-        await websocket.send_json(
+        try:
+            response_audio, media_type = await text_to_speech(response_text)
+        except Exception as exc:
+            await safe_send({"type": "error", "message": str(exc)})
+            return
+
+        await safe_send(
             {
                 "type": "response_text",
                 "text": response_text,
             }
         )
-        await websocket.send_json(
+        await safe_send(
             {
                 "type": "response_audio",
                 "media_type": media_type,
@@ -105,9 +122,19 @@ async def realtime_voice(websocket: WebSocket):
             }
         )
 
+    async def run_turn(transcript: str, directed: bool = False) -> None:
+        # runs in a background task so the main loop keeps servicing
+        # websocket pings while the agent is doing slow research work
+        try:
+            await handle_transcript(transcript, directed)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            active_turn["task"] = None
+
     async def process_turn(audio_pcm: bytes, duration_ms: int, reason: str) -> None:
         if duration_ms < 250:
-            await websocket.send_json(
+            await safe_send(
                 {
                     "type": "ignored",
                     "reason": "too_short",
@@ -116,7 +143,7 @@ async def realtime_voice(websocket: WebSocket):
             )
             return
 
-        await websocket.send_json(
+        await safe_send(
             {
                 "type": "speech_ended",
                 "duration_ms": duration_ms,
@@ -126,7 +153,10 @@ async def realtime_voice(websocket: WebSocket):
 
         wav_bytes = pcm16_to_wav_bytes(audio_pcm, vad.sample_rate)
         transcript = (await transcribe(wav_bytes, "realtime.wav")).strip()
-        await handle_transcript(transcript)
+        if active_turn["task"] is not None:
+            await safe_send({"type": "ignored", "reason": "busy", "transcript": transcript})
+            return
+        active_turn["task"] = asyncio.create_task(run_turn(transcript, directed=False))
 
     try:
         while True:
@@ -148,7 +178,7 @@ async def realtime_voice(websocket: WebSocket):
                 try:
                     payload = json.loads(text_message)
                 except json.JSONDecodeError:
-                    await websocket.send_json({"type": "error", "message": "Invalid JSON text message"})
+                    await safe_send({"type": "error", "message": "Invalid JSON text message"})
                     continue
 
                 if payload.get("type") == "flush":
@@ -156,17 +186,18 @@ async def realtime_voice(websocket: WebSocket):
                     if turn is not None:
                         await process_turn(turn.audio_pcm, turn.duration_ms, turn.reason)
                 elif payload.get("type") == "ping":
-                    await websocket.send_json({"type": "pong"})
+                    await safe_send({"type": "pong"})
                 elif payload.get("type") == "prompt":
                     text = (payload.get("text") or "").strip()
                     if not text:
-                        await websocket.send_json(
-                            {"type": "error", "message": "Prompt text is empty"}
-                        )
+                        await safe_send({"type": "error", "message": "Prompt text is empty"})
                         continue
-                    await handle_transcript(text, directed=True)
+                    if active_turn["task"] is not None:
+                        await safe_send({"type": "ignored", "reason": "busy", "transcript": text})
+                        continue
+                    active_turn["task"] = asyncio.create_task(run_turn(text, directed=True))
                 else:
-                    await websocket.send_json(
+                    await safe_send(
                         {
                             "type": "error",
                             "message": f"Unsupported message type: {payload.get('type')}",
@@ -175,7 +206,7 @@ async def realtime_voice(websocket: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as exc:
-        await websocket.send_json({"type": "error", "message": str(exc)})
+        await safe_send({"type": "error", "message": str(exc)})
 
 
 @router.get("/realtime/client", response_class=HTMLResponse)

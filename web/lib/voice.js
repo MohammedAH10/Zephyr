@@ -1,6 +1,8 @@
 "use client";
 
-/* Voice client: WebSocket to /voice/realtime, mic streaming, TTS playback. */
+/* Voice client: single WebSocket to /voice/realtime, mic streaming, TTS playback.
+ * The message handler must never block on playback, and there must be exactly
+ * one socket at a time — both were sources of the flaky behavior. */
 
 import { AudioEngine, SAMPLE_RATE } from "./audio";
 import { store, pushDialog, toast } from "./store";
@@ -12,6 +14,8 @@ let ws = null;
 let listening = false;
 let reconnectTimer = null;
 let reconnectDelay = RECONNECT_BASE_MS;
+let pendingPrompt = null;
+let playSeq = 0;
 
 function wsUrl() {
   return store.get().backendUrl.replace(/^http/, "ws") + "/voice/realtime";
@@ -22,6 +26,9 @@ function setPhase(phase) {
 }
 
 function connect() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
   clearTimeout(reconnectTimer);
   let socket;
   try {
@@ -35,22 +42,31 @@ function connect() {
 
   socket.onopen = () => {
     reconnectDelay = RECONNECT_BASE_MS;
+    flushPendingPrompt();
   };
 
-  socket.onmessage = async (event) => {
+  socket.onmessage = (event) => {
     if (typeof event.data !== "string") return;
     let payload;
-    try { payload = JSON.parse(event.data); } catch (_) { return; }
-    await handleMessage(payload);
+    try {
+      payload = JSON.parse(event.data);
+    } catch (_) {
+      return;
+    }
+    handleMessage(payload);
   };
 
   socket.onclose = () => {
     if (ws === socket) ws = null;
-    if (listening) scheduleReconnect();
+    if (listening || pendingPrompt) scheduleReconnect();
   };
 
   socket.onerror = () => {
-    try { socket.close(); } catch (_) { /* ignore */ }
+    try {
+      socket.close();
+    } catch (_) {
+      /* ignore */
+    }
   };
 }
 
@@ -62,7 +78,15 @@ function scheduleReconnect() {
   }, reconnectDelay);
 }
 
-async function handleMessage(payload) {
+function flushPendingPrompt() {
+  if (pendingPrompt && ws && ws.readyState === WebSocket.OPEN) {
+    const text = pendingPrompt;
+    pendingPrompt = null;
+    ws.send(JSON.stringify({ type: "prompt", text }));
+  }
+}
+
+function handleMessage(payload) {
   switch (payload.type) {
     case "ready":
       break;
@@ -92,17 +116,21 @@ async function handleMessage(payload) {
     case "response_audio": {
       const bytes = Uint8Array.from(atob(payload.audio_base64), (c) => c.charCodeAt(0));
       setPhase("speaking");
-      try {
-        await AudioEngine.playTTS(bytes, payload.media_type || "audio/mpeg");
-      } catch (err) {
-        console.error("TTS playback failed:", err);
-        toast(
-          "Couldn't decode TTS audio. Try setting ELEVENLABS_OUTPUT_FORMAT=pcm_22050 in .env",
-          true
-        );
-      } finally {
-        setPhase(listening ? "listening" : "idle");
-      }
+      const seq = ++playSeq;
+      AudioEngine.playTTS(bytes, payload.media_type || "audio/mpeg")
+        .then(() => {
+          if (seq === playSeq) setPhase(listening ? "listening" : "idle");
+        })
+        .catch((err) => {
+          console.error("TTS playback failed:", err);
+          if (seq === playSeq) {
+            toast(
+              "Couldn't decode TTS audio. Try setting ELEVENLABS_OUTPUT_FORMAT=pcm_22050 in .env",
+              true
+            );
+            setPhase(listening ? "listening" : "idle");
+          }
+        });
       break;
     }
 
@@ -132,7 +160,11 @@ export function stopListening() {
   AudioEngine.stopMic();
   AudioEngine.stopTTS();
   if (ws && ws.readyState === WebSocket.OPEN) {
-    try { ws.send(JSON.stringify({ type: "flush" })); } catch (_) { /* ignore */ }
+    try {
+      ws.send(JSON.stringify({ type: "flush" }));
+    } catch (_) {
+      /* ignore */
+    }
   }
   setPhase("idle");
 }
@@ -146,21 +178,9 @@ export async function sendPrompt(text) {
   await AudioEngine.ensure();
   pushDialog("you", text);
   setPhase("processing");
+  pendingPrompt = text;
   connect();
-  const send = () => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "prompt", text }));
-      return true;
-    }
-    return false;
-  };
-  if (!send()) {
-    const original = ws.onopen;
-    ws.onopen = (event) => {
-      if (original) original.call(ws, event);
-      send();
-    };
-  }
+  flushPendingPrompt();
 }
 
 export async function checkHealth() {

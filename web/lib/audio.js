@@ -17,6 +17,7 @@ export const AudioEngine = {
   micGain: null,
   ttsSource: null,
   ttsGain: null,
+  ttsToken: 0,
 
   async ensure() {
     if (!this.ctx) {
@@ -57,9 +58,18 @@ export const AudioEngine = {
   },
 
   stopMic() {
-    if (this.micScript) { this.micScript.disconnect(); this.micScript = null; }
-    if (this.micSource) { this.micSource.disconnect(); this.micSource = null; }
-    if (this.micGain) { this.micGain.disconnect(); this.micGain = null; }
+    if (this.micScript) {
+      this.micScript.disconnect();
+      this.micScript = null;
+    }
+    if (this.micSource) {
+      this.micSource.disconnect();
+      this.micSource = null;
+    }
+    if (this.micGain) {
+      this.micGain.disconnect();
+      this.micGain = null;
+    }
     if (this.micStream) {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;
@@ -68,9 +78,16 @@ export const AudioEngine = {
 
   downsampleTo16k(float32Samples) {
     const ratio = this.ctx.sampleRate / SAMPLE_RATE;
+    const block = Math.round(ratio);
     const outLen = Math.floor(float32Samples.length / ratio);
     const out = new Float32Array(outLen);
-    for (let i = 0; i < outLen; i++) out[i] = float32Samples[Math.floor(i * ratio)];
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio);
+      let sum = 0;
+      const end = Math.min(start + block, float32Samples.length);
+      for (let j = start; j < end; j++) sum += float32Samples[j];
+      out[i] = sum / (end - start);
+    }
     const pcm = new ArrayBuffer(outLen * 2);
     const view = new DataView(pcm);
     for (let i = 0; i < outLen; i++) {
@@ -80,9 +97,12 @@ export const AudioEngine = {
     return pcm;
   },
 
-  /** Play TTS bytes through the analyser so the cube can react. */
+  /** Play TTS bytes through the analyser so the cube can react.
+   *  Interrupts any playback currently running. */
   async playTTS(bytes, mime) {
     await this.ensure();
+    this.stopTTS();
+    const token = ++this.ttsToken;
     const blob = new Blob([bytes], { type: mime });
     const arrayBuf = await blob.arrayBuffer();
     const audioBuf = await this.ctx.decodeAudioData(arrayBuf);
@@ -94,11 +114,17 @@ export const AudioEngine = {
       source.connect(this.ttsGain);
       this.ttsGain.connect(this.ctx.destination);
       source.onended = () => {
+        if (token !== this.ttsToken) return;
         source.disconnect();
         this.ttsSource = null;
         resolve();
       };
-      source.onerror = reject;
+      source.onerror = () => {
+        if (token !== this.ttsToken) return;
+        source.disconnect();
+        this.ttsSource = null;
+        reject(new Error("TTS decode failed"));
+      };
       this.ttsSource = source;
       source.start();
     });
@@ -106,7 +132,11 @@ export const AudioEngine = {
 
   stopTTS() {
     if (this.ttsSource) {
-      try { this.ttsSource.stop(); } catch (_) { /* already stopped */ }
+      try {
+        this.ttsSource.stop();
+      } catch (_) {
+        /* already stopped */
+      }
       this.ttsSource = null;
     }
   },

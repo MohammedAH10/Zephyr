@@ -1,8 +1,8 @@
 "use client";
 
 /* Liquid glass matrix cube — the VUI centerpiece.
- * Glows and expands with the TTS envelope (word stress) and shifts
- * hue/frequency-response while the LLM speaks. */
+ * Jarvis-style: slow, fluid motion. The cube breathes and glows with the
+ * TTS envelope, with no jarring morphs, jitter, or fast spinning. */
 
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
@@ -22,35 +22,32 @@ export default function CubeScene() {
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
-    camera.position.set(0, 0, 5.2);
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
+    camera.position.set(0, 0, 5.6);
 
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     container.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.55);
     scene.add(ambient);
 
-    const lightMagenta = new THREE.PointLight(0xff00ff, 1);
-    lightMagenta.position.set(5, 5, 5);
-    scene.add(lightMagenta);
+    const keyLight = new THREE.PointLight(0x818cf8, 1.4);
+    keyLight.position.set(4, 5, 6);
+    scene.add(keyLight);
 
-    const lightCyan = new THREE.PointLight(0x00ffff, 1);
-    lightCyan.position.set(-5, -5, 5);
-    scene.add(lightCyan);
+    const fillLight = new THREE.PointLight(0x22d3ee, 0.7);
+    fillLight.position.set(-5, -4, 4);
+    scene.add(fillLight);
 
     const group = new THREE.Group();
     scene.add(group);
 
-    const cubeGeo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
-    const pyramidGeo = new THREE.ConeGeometry(0.5, 0.8, 4);
-    const prismGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 3);
-    const geos = [cubeGeo, pyramidGeo, prismGeo];
+    const cubeGeo = new THREE.BoxGeometry(0.78, 0.78, 0.78);
 
     const blocks = [];
-    const spacing = 1.1;
+    const spacing = 1.12;
     let i = 0;
     for (let x = -1; x <= 1; x++) {
       for (let y = -1; y <= 1; y++) {
@@ -58,28 +55,23 @@ export default function CubeScene() {
           const material = new THREE.MeshPhongMaterial({
             color: 0xffffff,
             specular: 0xffffff,
-            shininess: 110,
+            shininess: 140,
             transparent: true,
-            opacity: 0.38,
+            opacity: 0.26,
             side: THREE.DoubleSide,
             emissive: 0x6366f1,
-            emissiveIntensity: 0.15,
+            emissiveIntensity: 0.1,
           });
           const mesh = new THREE.Mesh(cubeGeo, material);
-          mesh.position.set(x * spacing, y * spacing, z * spacing);
+          const px = x * spacing;
+          const py = y * spacing;
+          const pz = z * spacing;
+          mesh.position.set(px, py, pz);
           mesh.userData = {
-            phase: Math.random() * Math.PI * 2,
-            morphTime: Math.random() * Math.PI * 2,
-            morphSpeed: 0.22 + Math.random() * 0.4,
-            morphIndex: 0,
-            rotSpeed: new THREE.Vector3(
-              (Math.random() - 0.5) * 0.05,
-              (Math.random() - 0.5) * 0.05,
-              (Math.random() - 0.5) * 0.05
-            ),
-            baseX: x * spacing,
-            baseY: y * spacing,
-            baseZ: z * spacing,
+            phase: (x + 1) * 1.7 + (y + 1) * 2.3 + (z + 1) * 2.9,
+            baseX: px,
+            baseY: py,
+            baseZ: pz,
             index: i++,
           };
           blocks.push(mesh);
@@ -89,26 +81,26 @@ export default function CubeScene() {
     }
 
     const glowCanvas = document.createElement("canvas");
-    glowCanvas.width = glowCanvas.height = 128;
+    glowCanvas.width = glowCanvas.height = 256;
     const gctx = glowCanvas.getContext("2d");
-    const grad = gctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-    grad.addColorStop(0, "rgba(192,193,255,1)");
-    grad.addColorStop(0.35, "rgba(99,102,241,0.55)");
+    const grad = gctx.createRadialGradient(128, 128, 8, 128, 128, 128);
+    grad.addColorStop(0, "rgba(199,200,255,1)");
+    grad.addColorStop(0.4, "rgba(99,102,241,0.5)");
     grad.addColorStop(1, "rgba(99,102,241,0)");
     gctx.fillStyle = grad;
-    gctx.fillRect(0, 0, 128, 128);
+    gctx.fillRect(0, 0, 256, 256);
 
     const glow = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.6, 4.6),
+      new THREE.PlaneGeometry(5.4, 5.4),
       new THREE.MeshBasicMaterial({
         map: new THREE.CanvasTexture(glowCanvas),
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.3,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    glow.position.z = -1.4;
+    glow.position.z = -1.6;
     scene.add(glow);
 
     const mouse = { x: 0, y: 0 };
@@ -125,6 +117,9 @@ export default function CubeScene() {
     };
     window.addEventListener("resize", onResize);
 
+    // smoothed display values so motion stays slow and fluid
+    const smooth = { total: 0, treble: 0 };
+
     let rafId;
     const animate = (t) => {
       rafId = requestAnimationFrame(animate);
@@ -135,72 +130,62 @@ export default function CubeScene() {
       const listening = phase === "listening";
       const processing = phase === "processing";
 
-      // analyze whatever audio is driving the VUI this frame
       if (speaking && AudioEngine.analyser) analyze(AudioEngine.analyser, Levels);
       else if (listening && AudioEngine.micAnalyser) analyze(AudioEngine.micAnalyser, Levels);
       else Levels.env += (0 - Levels.env) * 0.04;
 
       const L = Levels;
       const energy = speaking || listening ? L.env : 0;
-      const boost = processing ? 0.3 : 0;
-      const total = Math.min(1, energy + boost);
+      const targetTotal = Math.min(1, energy + (processing ? 0.25 : 0));
+      smooth.total += (targetTotal - smooth.total) * 0.045;
+      smooth.treble += ((speaking ? L.treble : 0) - smooth.treble) * 0.05;
+      const total = smooth.total;
 
-      // --- Scale: expand with the speaking envelope (word stress) ---
-      const breath = 1 + Math.sin(time * 0.8) * 0.018;
-      const scale = breath * (1 + total * 0.55 + (speaking ? L.treble * 0.12 : 0));
+      // --- Scale: gentle breathing + slow envelope swell ---
+      const breath = 1 + Math.sin(time * 0.5) * 0.012;
+      const scale = breath * (1 + total * 0.32);
       group.scale.setScalar(scale);
 
-      // --- Glow sprite: brightness follows amplitude ---
-      glow.material.opacity = 0.28 + total * 0.55 + (speaking ? L.treble * 0.3 : 0);
-      glow.scale.setScalar(1 + total * 0.8);
+      // --- Glow: brightness follows the smoothed envelope ---
+      glow.material.opacity = 0.24 + total * 0.5;
+      glow.scale.setScalar(1 + total * 0.55);
 
-      // --- Hue: purple at low frequencies, cyan at high ---
-      let hue = 0.76 + (L.treble - L.bass) * 0.16 + (speaking ? -0.04 : 0);
+      // --- Hue: fixed indigo, drifting slightly cyan with treble ---
+      let hue = 0.68 + smooth.treble * 0.06;
       if (processing) hue = 0.62;
-      hue = Math.max(0.56, Math.min(0.86, hue));
+      hue = Math.max(0.58, Math.min(0.74, hue));
 
       // --- Lights ---
-      lightCyan.intensity = 0.8 + L.treble * 3.2 + total * 1.6;
-      lightMagenta.intensity = 0.8 + L.bass * 3.2 + total * 1.6;
+      fillLight.intensity = 0.6 + smooth.treble * 1.6 + total * 1.1;
+      keyLight.intensity = 1.2 + total * 1.6;
 
-      const waveAmp = 0.1 + total * 0.55 + L.bass * 0.5;
-      const waveSpeed = 5 + total * 10;
-      const rotBoost = 1 + total * 6 + (processing ? 2.5 : 0);
-      const jitter = L.treble * 0.05 + (processing ? 0.012 : 0);
-
+      // --- Slow flowing wave through the lattice (small, calm) ---
+      const waveAmp = 0.045 + total * 0.12;
       for (let bi = 0; bi < blocks.length; bi++) {
         const b = blocks[bi];
         const u = b.userData;
 
-        b.rotation.x += u.rotSpeed.x * rotBoost + (Math.random() - 0.5) * jitter;
-        b.rotation.y += u.rotSpeed.y * rotBoost + (Math.random() - 0.5) * jitter;
-        b.rotation.z += u.rotSpeed.z * rotBoost;
-
         const wave =
-          waveAmp *
-          Math.sin(time * waveSpeed + u.index * 0.7) *
-          Math.sin(time * 3.1 - u.baseX * 2.4 - u.baseY * 1.7 - u.baseZ * 3.1);
-        b.position.x = u.baseX + wave * 0.6;
-        b.position.y = u.baseY + wave + Math.sin(time * 1.3 + u.phase) * 0.04;
-        b.position.z = u.baseZ + wave * 0.6;
+          Math.sin(time * 0.9 + u.phase) *
+          Math.sin(time * 0.55 - u.baseX * 1.2 - u.baseY * 0.9 - u.baseZ * 1.4);
+        const amp = waveAmp * wave;
+        b.position.x = u.baseX + amp;
+        b.position.y = u.baseY + amp;
+        b.position.z = u.baseZ + amp;
 
-        b.material.opacity = 0.3 + Math.sin(time * 1.6 + u.phase) * 0.12 + total * 0.3;
-        b.material.emissiveIntensity = 0.12 + total * 1.9 + (speaking ? L.treble * 0.8 : 0);
+        b.material.opacity = 0.24 + total * 0.32;
+        b.material.emissiveIntensity = 0.1 + total * 1.3;
         b.material.emissive.setHSL(hue, 0.85, 0.55);
-        b.material.color.setHSL(hue, 0.75, 0.66);
-
-        const cycle = Math.floor((time + u.morphTime) * u.morphSpeed) % 3;
-        if (cycle !== u.morphIndex) {
-          u.morphIndex = cycle;
-          b.geometry = geos[cycle];
-        }
+        b.material.color.setHSL(hue, 0.7, 0.68);
       }
 
-      group.rotation.y += 0.003 * (processing ? 4 : 1) + total * 0.004;
-      group.rotation.x += 0.0015 + total * 0.002;
+      // --- Rotation: slow, stately yaw, slight tilt follows envelope ---
+      group.rotation.y += 0.0011 * (1 + total * 2.2);
+      group.rotation.x = Math.sin(time * 0.22) * 0.05 + total * 0.07;
 
-      camera.position.x += (mouse.x * 0.55 - camera.position.x) * 0.02;
-      camera.position.y += (mouse.y * 0.35 - camera.position.y) * 0.02;
+      // --- Camera: subtle mouse parallax ---
+      camera.position.x += (mouse.x * 0.45 - camera.position.x) * 0.015;
+      camera.position.y += (mouse.y * 0.3 - camera.position.y) * 0.015;
       camera.lookAt(0, 0, 0);
 
       renderer.render(scene, camera);

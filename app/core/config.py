@@ -23,7 +23,7 @@ class Settings(BaseSettings):
 
     wake_phrases: str = "zephyr,hey zephyr,ok zephyr"
     directed_session_ttl_seconds: int = 45
-    allow_direct_without_wake: bool = False
+    allow_direct_without_wake: bool = True
 
     pwc_api_base_url: str = "https://paperswithcode.com/api/v1"
 

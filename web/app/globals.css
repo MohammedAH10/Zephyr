@@ -334,6 +334,59 @@ body.state-processing .status-text { color: #7ea4ff; }
   pointer-events: auto;
 }
 
+/* ---------- Text input ---------- */
+
+.text-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(560px, 100%);
+  margin: 20px auto 0;
+  padding: 6px 8px 6px 20px;
+  border-radius: var(--radius-full);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: auto;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.text-input:focus-within {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 0 24px rgba(99, 102, 241, 0.22);
+}
+.text-input input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-family: var(--font-body);
+  font-size: 14px;
+  color: var(--on-surface);
+}
+.text-input input::placeholder { color: rgba(196, 199, 200, 0.45); }
+.text-input button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--secondary-strong), var(--secondary));
+  border: none;
+  color: #101014;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.text-input button:hover {
+  transform: scale(1.08);
+  box-shadow: 0 0 18px var(--glow-blue);
+}
+.text-input button:active { transform: scale(0.94); }
+
 /* ---------- Bottom bar ---------- */
 
 .bottombar {

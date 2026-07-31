@@ -222,16 +222,6 @@ class DirectedSpeechGate:
         return any(phrase in normalized for phrase in phrases)
 
     def _looks_directed(self, normalized: str) -> bool:
-        direct_starters = [
-            "can you",
-            "could you",
-            "please",
-            "tell me",
-            "show me",
-            "find",
-            "search",
-            "explain",
-            "summarize",
-            "brief me",
-        ]
-        return any(normalized.startswith(starter) for starter in direct_starters)
+        # Push-to-talk UI: the user explicitly started the session by
+        # clicking the mic, so any speech is directed at the assistant.
+        return bool(normalized.strip())

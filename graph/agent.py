@@ -4,6 +4,13 @@ from langgraph.graph import END, StateGraph
 
 from app.services.groq import generate_response
 from app.services.news import fetch_latest_ai_news, format_sources_for_llm
+from app.services.paper_research import (
+    fetch_github_readme,
+    format_papers_for_llm,
+    get_recent_session,
+    save_session,
+    search_papers,
+)
 from app.services.research_loop import format_intelligence_context
 from app.services.research_store import research_store
 
@@ -22,6 +29,10 @@ class AgentState(TypedDict, total=False):
     intent: str
     sources: list[dict]
     intelligence_context: str
+    papers: list[dict]
+    paper_context: str
+    code_context: str
+    live: bool
     response: str
 
 def classify_intent(transcript: str) -> str:
@@ -29,6 +40,52 @@ def classify_intent(transcript: str) -> str:
 
     if not text:
         return "offer"
+
+    schedule_keywords = [
+        "schedule",
+        "later",
+        "not now",
+        "remind me",
+        "another time",
+    ]
+
+    code_keywords = [
+        "get me the code",
+        "give me the code",
+        "show me the code",
+        "get me the repo",
+        "give me the repo",
+        "find the repo",
+        "where can i find the code",
+        "where can i find the repo",
+        "where's the code",
+        "where is the code",
+        "github",
+        "git repo",
+    ]
+
+    build_keywords = [
+        "how do i",
+        "how can i",
+        "want to build",
+        "wanna build",
+        "want to make",
+        "build me",
+        "help me build",
+        "help me make",
+        "help me create",
+        "can you build",
+        "can you make",
+        "build a",
+        "build an",
+        "build the",
+        "make a",
+        "make an",
+        "create a",
+        "create an",
+        "get started with",
+        "getting started",
+    ]
 
     intelligence_keywords = [
         "paper",
@@ -45,7 +102,6 @@ def classify_intent(transcript: str) -> str:
         "concept",
         "implementation",
         "implement",
-        "code",
         "repo",
         "repository",
         "method",
@@ -57,7 +113,7 @@ def classify_intent(transcript: str) -> str:
         "how did they build",
         "how did they implement",
     ]
-    
+
     report_keywords = [
         "report now",
         "yes",
@@ -69,19 +125,15 @@ def classify_intent(transcript: str) -> str:
         "now",
         "sure",
     ]
-    
-    schedule_keywords = [
-        "schedule",
-        "later",
-        "not now",
-        "remind me",
-        "another time",
-    ]
-    
+
     offer_keywords = ["hello", "hi", "hey", "start", "zephyr"]
 
     if any(keyword in text for keyword in schedule_keywords):
         return "schedule"
+    if any(keyword in text for keyword in code_keywords):
+        return "get_code"
+    if any(keyword in text for keyword in build_keywords):
+        return "build"
     if any(keyword in text for keyword in intelligence_keywords):
         return "intelligence"
     if any(keyword in text for keyword in report_keywords):
@@ -146,26 +198,43 @@ async def retrieve_intelligence(state: AgentState) -> AgentState:
     if not results and any(word in transcript.lower() for word in ["today", "latest", "recent", "important"]):
         results = research_store.important(limit=5, min_score=0.0)
 
-    return {"intelligence_context": format_intelligence_context(results)}
+    if results:
+        return {
+            "intelligence_context": format_intelligence_context(results),
+            "live": False,
+        }
+
+    # no processed intelligence: go live to the internet
+    papers = await search_papers(transcript, limit=4)
+    if not papers:
+        return {"intelligence_context": "", "live": True}
+    save_session(transcript, papers)
+    return {"intelligence_context": format_papers_for_llm(papers), "live": True}
 
 async def intelligence_response(state: AgentState) -> AgentState:
     context = state.get("intelligence_context", "")
     transcript = state.get("transcript", "")
+    live = state.get("live", False)
 
     if not context:
         return {
             "response": (
-                "I don't have processed research intelligence yet. "
-                "Run the intelligence loop first, then ask me again about recent research or implementation details."
+                "I tried to look this up live, but I couldn't reach my research sources right now. "
+                "Want me to try again in a moment?"
             )
         }
 
+    system_hint = (
+        "These are live research results fetched just now from arXiv and GitHub."
+        if live
+        else "Use the retrieved intelligence records as your source of truth."
+    )
     message = [
         {
             "role": "system",
             "content": (
                 "You are Zephyr, a research intelligence voice assistant. "
-                "Use the retrieved intelligence records as your source of truth. "
+                f"{system_hint} "
                 "Help the user understand recent AI research, implementation relevance, concepts, and practical next steps. "
                 "Mention paper titles and available repositories when useful. "
                 "Do not invent implementation details that are not in the retrieved context. "
@@ -185,6 +254,120 @@ async def intelligence_response(state: AgentState) -> AgentState:
     response = await generate_response(message, max_tokens=1400)
     return {"response": response}
 
+async def live_paper_search(state: AgentState) -> AgentState:
+    transcript = state.get("transcript", "")
+    papers = await search_papers(transcript, limit=4)
+    if not papers:
+        return {"papers": [], "paper_context": ""}
+    save_session(transcript, papers)
+    return {"papers": papers, "paper_context": format_papers_for_llm(papers)}
+
+async def build_response(state: AgentState) -> AgentState:
+    transcript = state.get("transcript", "")
+    context = state.get("paper_context", "")
+
+    if not context:
+        return {
+            "response": (
+                "I searched for research on that, but I couldn't find relevant papers right now. "
+                "Try asking again with a bit more detail, like 'build a voice assistant that summarizes my inbox'."
+            )
+        }
+
+    message = [
+        {
+            "role": "system",
+            "content": (
+                "You are Zephyr, a voice assistant that helps people build things by grounding "
+                "their ideas in real research. "
+                "Pick the single most relevant paper for what the user wants to build. "
+                "Explain, in simple steps, how to implement that approach themselves. "
+                "Break it down like you would for a capable developer who is new to the topic: "
+                "core idea, main components, rough data/model setup, and an end-to-end flow. "
+                "Keep sentences short and natural for spoken delivery. "
+                "Avoid markdown, bullet symbols, and complex URLs. "
+                "Mention the GitHub repo if one is listed. "
+                "End by offering to pull up the actual code from GitHub and walk through it."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"The user wants to build: {transcript}\n\n"
+                f"Relevant research found:\n{context}"
+            ),
+        },
+    ]
+
+    response = await generate_response(message, max_tokens=1500)
+    return {"response": response}
+
+async def fetch_code(state: AgentState) -> AgentState:
+    transcript = state.get("transcript", "")
+    papers = state.get("papers", [])
+
+    if not papers:
+        session = get_recent_session()
+        papers = session.get("papers", []) if session else []
+    if not papers:
+        papers = await search_papers(transcript, limit=3)
+        if papers:
+            save_session(transcript, papers)
+
+    if not papers:
+        return {
+            "response": (
+                "I couldn't find a paper or repo to pull code from. "
+                "Ask me to research something first, like 'build a retrieval chatbot', then say 'get me the code'."
+            )
+        }
+
+    best = max(papers, key=lambda p: max((r.get("stars") or 0) for r in p.get("code_repos", [])) if p.get("code_repos") else -1)
+    repos = best.get("code_repos", [])
+
+    if not repos:
+        return {
+            "response": (
+                f"The paper '{best.get('title', '')[:80]}' doesn't seem to have a public "
+                "implementation on GitHub that I could find. Want me to describe how to "
+                "implement it instead?"
+            )
+        }
+
+    readme = await fetch_github_readme(repos[0]["url"])
+    code_context = (
+        f"Paper: {best.get('title', '')}\n"
+        f"arXiv: {best.get('paper_url', '')}\n"
+        f"Repo: {repos[0].get('url', '')}"
+    )
+    if readme:
+        code_context += f"\n\nRepo README (first part):\n{readme}"
+
+    message = [
+        {
+            "role": "system",
+            "content": (
+                "You are Zephyr, a voice assistant helping the user work with a real GitHub repository. "
+                "Walk them through getting this code running: what the repo implements, "
+                "how to clone and install it, and how to try a first run. "
+                "Use the README as your source of truth. "
+                "Keep sentences short and natural for spoken delivery. "
+                "Avoid markdown and bullet symbols. "
+                "Mention the repo URL at the end."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"User asked: {transcript}\n\n"
+                f"Repository context:\n{code_context}"
+            ),
+        },
+    ]
+
+    response = await generate_response(message, max_tokens=1200)
+    return {"response": response}
+
 async def general_chat(state: AgentState) -> AgentState:
     message = [
         {
@@ -194,7 +377,7 @@ async def general_chat(state: AgentState) -> AgentState:
                 "Respond concisely and naturally. "
                 "If the user seems interested in AI news, you may offer a briefing. "
                 "If the user asks about research intelligence, recent papers, concepts, trends, or implementation details, "
-                "tell them to run the intelligence loop if no processed records are available."
+                "offer to search live: say you can look it up now, and they can ask like 'research retrieval augmented generation'."
             ),
         },
         {"role": "user", "content": state.get("transcript", "")},
@@ -202,7 +385,7 @@ async def general_chat(state: AgentState) -> AgentState:
     response = await generate_response(message)
     return {"response": response}
 
-def route_by_intent(state: AgentState) -> Literal["offer", "report", "schedule", "chat", "intelligence"]:
+def route_by_intent(state: AgentState) -> Literal["offer", "report", "schedule", "chat", "intelligence", "build", "get_code"]:
     return state["intent"]  # type: ignore[return-value]
 
 workflow = StateGraph(AgentState)
@@ -214,6 +397,9 @@ workflow.add_node("summarize_briefing", summarize_briefing)
 workflow.add_node("handle_schedule", handle_schedule)
 workflow.add_node("retrieve_intelligence", retrieve_intelligence)
 workflow.add_node("intelligence_response", intelligence_response)
+workflow.add_node("live_paper_search", live_paper_search)
+workflow.add_node("build_response", build_response)
+workflow.add_node("fetch_code", fetch_code)
 workflow.add_node("general_chat", general_chat)
 
 workflow.set_entry_point("detect_intent")
@@ -226,6 +412,8 @@ workflow.add_conditional_edges(
         "report": "fetch_sources",
         "schedule": "handle_schedule",
         "intelligence": "retrieve_intelligence",
+        "build": "live_paper_search",
+        "get_code": "fetch_code",
         "chat": "general_chat",
     },
 )
@@ -236,6 +424,9 @@ workflow.add_edge("summarize_briefing", END)
 workflow.add_edge("handle_schedule", END)
 workflow.add_edge("retrieve_intelligence", "intelligence_response")
 workflow.add_edge("intelligence_response", END)
+workflow.add_edge("live_paper_search", "build_response")
+workflow.add_edge("build_response", END)
+workflow.add_edge("fetch_code", END)
 workflow.add_edge("general_chat", END)
 
 agent = workflow.compile()
