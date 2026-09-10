@@ -102,12 +102,15 @@ async def fetch_latest_ai_news() -> list[dict]:
             items.extend(_parse_feed("towards_data_science", tds_feed))
     
     try:
-        items.extend(
-            _search_web(
-                "Latest AI machine learning LLM reasearch breakthroughs site:arxiv.org OR site:huggingface.co",
-                max_results=5,
-            )
+        web_results = await asyncio.wait_for(
+            asyncio.to_thread(
+                _search_web,
+                "Latest AI machine learning LLM research breakthroughs site:arxiv.org OR site:huggingface.co",
+                5,
+            ),
+            timeout=6.0,
         )
+        items.extend(web_results)
     except Exception:
         pass
 

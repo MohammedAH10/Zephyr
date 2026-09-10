@@ -188,7 +188,7 @@ async def summarize_briefing(state: AgentState) -> AgentState:
         },
     ]
 
-    response = await generate_response(message, max_tokens=1800)
+    response = await generate_response(message, max_tokens=500)
     return {"response": response}
 
 async def retrieve_intelligence(state: AgentState) -> AgentState:
