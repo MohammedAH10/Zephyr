@@ -37,7 +37,7 @@ export default function CubeScene() {
     container.appendChild(renderer.domElement);
 
     const core = new THREE.Group();
-    core.position.y = 0.42;
+    core.position.y = 0;
     scene.add(core);
     const glowTexture = makeGlowTexture();
     const glowMaterial = new THREE.SpriteMaterial({ map: glowTexture, color: 0x7693ff, transparent: true, opacity: 0.78, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -126,7 +126,7 @@ export default function CubeScene() {
       glowMaterial.opacity = 0.6 + energy * 0.35; glow.scale.setScalar(1 + energy * 0.28);
       core.rotation.y += 0.0012;
       core.position.x += (pointer.x * 0.34 - core.position.x) * 0.025;
-      core.position.y += (0.42 - pointer.y * 0.23 - core.position.y) * 0.025;
+      core.position.y += (-pointer.y * 0.23 - core.position.y) * 0.025;
       field.rotation.y = time * 0.008;
       renderer.render(scene, camera);
     };
