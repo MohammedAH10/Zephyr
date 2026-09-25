@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import logging
 
 from fastapi import APIRouter, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response
@@ -11,6 +12,7 @@ from app.services.realtime_voice import DirectedSpeechDecision, DirectedSpeechGa
 from graph.agent import agent
 
 router = APIRouter(prefix="/voice", tags=["voice"])
+logger = logging.getLogger(__name__)
 
 @router.get("/briefing-offer")
 async def briefing_offer():
@@ -99,12 +101,14 @@ async def realtime_voice(websocket: WebSocket):
             )
             response_text = result["response"]
         except Exception as exc:
+            logger.exception("Agent response failed")
             await safe_send({"type": "error", "message": str(exc)})
             return
 
         try:
             response_audio, media_type = await text_to_speech(response_text)
         except Exception as exc:
+            logger.exception("Text-to-speech failed")
             await safe_send({"type": "error", "message": str(exc)})
             return
 

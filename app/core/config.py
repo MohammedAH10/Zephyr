@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     groq_api_key: str
     groq_stt_model: str = "whisper-large-v3"
-    groq_llm_model: str = "llama-3.3-70b-versatile"
+    groq_llm_model: str = "openai/gpt-oss-20b"
 
     elevenlabs_api_key: str
     elevenlabs_voice_id: str = "GB4oPxmwkZ8ej4qNF56p"
