@@ -91,8 +91,6 @@ export default function CubeScene() {
     const field = new THREE.Points(fieldGeometry, fieldMaterial);
     scene.add(field);
 
-    const pointer = { x: 0, y: 0 };
-    const onPointerMove = (event) => { pointer.x = event.clientX / window.innerWidth - 0.5; pointer.y = event.clientY / window.innerHeight - 0.5; };
     const onResize = () => {
       const width = container.clientWidth || window.innerWidth;
       const height = container.clientHeight || window.innerHeight;
@@ -100,7 +98,6 @@ export default function CubeScene() {
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     };
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("resize", onResize);
     onResize();
 
@@ -125,15 +122,13 @@ export default function CubeScene() {
       particles.rotation.y -= 0.0008 + energy * 0.002; particles.rotation.z = Math.sin(time * 0.18) * 0.16;
       glowMaterial.opacity = 0.6 + energy * 0.35; glow.scale.setScalar(1 + energy * 0.28);
       core.rotation.y += 0.0012;
-      core.position.x += (pointer.x * 0.34 - core.position.x) * 0.025;
-      core.position.y += (-pointer.y * 0.23 - core.position.y) * 0.025;
       field.rotation.y = time * 0.008;
       renderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(animate);
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener("pointermove", onPointerMove); window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onResize);
       shell.geometry.dispose(); shellMaterial.dispose(); inner.geometry.dispose(); innerMaterial.dispose();
       rings.forEach((ring) => { ring.geometry.dispose(); ring.material.dispose(); });
       particlesGeometry.dispose(); particlesMaterial.dispose(); fieldGeometry.dispose(); fieldMaterial.dispose(); glowTexture.dispose(); glowMaterial.dispose(); renderer.dispose();
