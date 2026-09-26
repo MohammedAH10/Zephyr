@@ -9,6 +9,7 @@ from app.config import settings
 from app.voice import tts
 from app.voice.audio import frame_rms, pcm16_to_wav
 from app.voice.errors import ProviderError
+from app.voice.stt import splice_transcript
 from app.voice.vad import TurnDetector
 
 failures: list[str] = []
@@ -116,10 +117,56 @@ async def test_tts_surfaces_provider_errors() -> None:
             check("tts error explains the cause", False, "no error raised")
 
 
+def test_splice_drops_the_repeated_words() -> None:
+    cases = [
+        ("the capital of France and why", "of France and why is it famous", "the capital of France and why is it famous"),
+        ("hello there", "hello there", "hello there"),
+        ("totally different", "words entirely", "totally different words entirely"),
+        ("one two three", "three four", "one two three four"),
+        ("", "only tail", "only tail"),
+        ("only draft", "", "only draft"),
+    ]
+    for draft, tail, expected in cases:
+        got = splice_transcript(draft, tail)
+        check(f"splice {draft!r} + {tail!r}", got == expected, f"-> {got!r}")
+
+
+def test_splice_ignores_punctuation_and_case() -> None:
+    got = splice_transcript("I went to Paris.", "Paris. Then I flew home")
+    check("splice tolerates punctuation drift", got == "I went to Paris. Then I flew home", f"-> {got!r}")
+
+
+def test_vad_snapshot_lines_up_with_the_finished_turn() -> None:
+    detector = TurnDetector()
+    loud = (1000).to_bytes(2, "little", signed=True) * (detector.frame_bytes // 2)
+    quiet = b"\x00" * detector.frame_bytes
+
+    for _ in range(30):
+        detector.feed(loud)
+    mid = detector.snapshot()
+    check("snapshot grows with the utterance", len(mid) > 0, f"{len(mid)} bytes")
+
+    for _ in range(40):
+        detector.feed(loud)
+    turns: list = []
+    for _ in range(100):
+        turns += detector.feed(quiet)
+    check("snapshot test produced a turn", len(turns) == 1, f"turns={len(turns)}")
+    turn = turns[0]
+
+    # The snapshot is a strict prefix of the turn, so byte offsets line up and
+    # the tail can be sliced by length.
+    check("snapshot is a prefix of the finished turn", turn.pcm.startswith(mid))
+    check("snapshot is shorter than the turn", len(mid) < len(turn.pcm), f"{len(mid)} vs {len(turn.pcm)}")
+
+
 async def main() -> int:
     test_vad_endpoints_a_question()
     test_flush_finalizes_partial_speech()
     test_wav_roundtrip()
+    test_splice_drops_the_repeated_words()
+    test_splice_ignores_punctuation_and_case()
+    test_vad_snapshot_lines_up_with_the_finished_turn()
     await test_tts_wraps_raw_pcm_as_wav()
     await test_tts_passes_through_mp3()
     await test_tts_surfaces_provider_errors()

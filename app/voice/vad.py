@@ -55,6 +55,15 @@ class TurnDetector:
     def speaking(self) -> bool:
         return bool(self._speech)
 
+    def snapshot(self) -> bytes:
+        """Audio captured so far in the utterance that is still in progress.
+
+        Byte offsets here line up with the finished turn's PCM, so a caller can
+        record the length and later slice off just the audio that arrived
+        after this point.
+        """
+        return b"".join(self._speech)
+
     @property
     def threshold(self) -> float:
         return max(self.min_rms, self.noise_ratio * self._noise_rms)

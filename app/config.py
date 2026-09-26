@@ -25,10 +25,19 @@ class Settings(BaseSettings):
     vad_min_rms: float = 400.0
     vad_noise_ratio: float = 3.0
     vad_speech_start_ms: int = 200
-    vad_silence_end_ms: int = 800
+    vad_silence_end_ms: int = 450
     vad_preroll_ms: int = 300
     vad_max_utterance_seconds: int = 20
     vad_min_utterance_ms: int = 400
+
+    # Optional: re-transcribe the utterance as the user speaks, so only the
+    # tail needs recognizing once they stop. Off by default — it costs an extra
+    # STT round trip, mangles words at the split, and Groq allows only 20
+    # requests/min on the Whisper models, which this loop would blow through.
+    pretranscribe_enabled: bool = False
+    pretranscribe_interval_ms: int = 150
+    pretranscribe_min_audio_ms: int = 900
+    pretranscribe_overlap_ms: int = 400
 
     # Conversation
     llm_max_tokens: int = 400

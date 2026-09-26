@@ -61,11 +61,24 @@ async def realtime(websocket: WebSocket) -> None:
                 # trigger a second turn through the speakers.
                 if session.busy:
                     continue
-                for turn in detector.feed(audio):
+
+                turns = detector.feed(audio)
+
+                if not turns and detector.speaking:
+                    # Still talking: optionally keep a transcript building.
+                    if settings.pretranscribe_enabled:
+                        session.start_pretranscribing(detector)
+                    draft, covered = "", 0
+                else:
+                    # The turn just closed, so freeze any draft it built and
+                    # let the turn stitch on only the audio that came after.
+                    draft, covered = session.stop_pretranscribing()
+
+                for turn in turns:
                     if turn.duration_ms < settings.vad_min_utterance_ms:
                         await send({"type": "ignored", "reason": "too_short", "duration_ms": turn.duration_ms})
                         continue
-                    await spawn(session.run_turn(turn, send))
+                    await spawn(session.run_turn(turn, send, draft, covered))
                 continue
 
             text_message = message.get("text")
@@ -90,9 +103,10 @@ async def realtime(websocket: WebSocket) -> None:
                     # The UI already rendered the question, so no transcript echo.
                     await spawn(session.answer_text(text, send))
             elif kind == "flush":
+                draft, covered = session.stop_pretranscribing()
                 turn = detector.flush()
                 if turn is not None and turn.duration_ms >= settings.vad_min_utterance_ms and not session.busy:
-                    await spawn(session.run_turn(turn, send))
+                    await spawn(session.run_turn(turn, send, draft, covered))
             elif kind == "ping":
                 await send({"type": "pong"})
 
