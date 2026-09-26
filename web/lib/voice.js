@@ -16,6 +16,8 @@ let reconnectTimer = null;
 let reconnectDelay = RECONNECT_BASE_MS;
 let pendingPrompt = null;
 let playSeq = 0;
+/* Serialises streamed TTS chunk handling so audio is queued in order. */
+let ttsChain = Promise.resolve();
 
 function wsUrl() {
   return store.get().backendUrl.replace(/^http/, "ws") + "/voice/realtime";
@@ -23,6 +25,13 @@ function wsUrl() {
 
 function setPhase(phase) {
   if (store.get().phase !== phase) store.set({ phase });
+}
+
+/** Set the phase only when it actually changes; returns true if it did. */
+function setPhaseIfChanged(phase) {
+  if (store.get().phase === phase) return false;
+  store.set({ phase });
+  return true;
 }
 
 function connect() {
@@ -113,6 +122,30 @@ function handleMessage(payload) {
       pushDialog("zephyr", payload.text);
       break;
 
+    case "response_audio_delta": {
+      const bytes = Uint8Array.from(atob(payload.audio_base64), (c) => c.charCodeAt(0));
+      setPhaseIfChanged("speaking");
+      // Chained so chunks are queued in arrival order even though each push
+      // awaits the audio context.
+      ttsChain = ttsChain
+        .then(() =>
+          AudioEngine.pushTTSChunk(
+            new Int16Array(bytes.buffer),
+            payload.sample_rate || 22050,
+            payload.index || 0
+          )
+        )
+        .catch((err) => console.error("TTS chunk failed:", err));
+      break;
+    }
+
+    case "response_audio_end": {
+      ttsChain = ttsChain
+        .then(() => AudioEngine.endTTSStream())
+        .then(() => setPhase(listening ? "listening" : "idle"));
+      break;
+    }
+
     case "response_audio": {
       const bytes = Uint8Array.from(atob(payload.audio_base64), (c) => c.charCodeAt(0));
       setPhase("speaking");
@@ -135,7 +168,11 @@ function handleMessage(payload) {
     }
 
     case "error":
+      // A failed turn can leave queued audio behind and the phase on
+      // "processing", so clear both.
+      AudioEngine.stopTTSStream();
       toast(payload.message || "Backend error", true);
+      setPhase(listening ? "listening" : "idle");
       break;
   }
 }
