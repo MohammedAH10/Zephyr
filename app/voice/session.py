@@ -141,11 +141,29 @@ class VoiceSession:
         reply = await llm.respond(question, self.conversation, self.client)
         await send({"type": "response_text", "text": reply})
 
-        audio, media_type = await tts.synthesize(reply, self.client)
-        await send(
-            {
-                "type": "response_audio",
-                "media_type": media_type,
-                "audio_base64": base64.b64encode(audio).decode("ascii"),
-            }
-        )
+        sample_rate = settings.tts_sample_rate
+        if sample_rate is None:
+            # Not a raw-PCM format, so the chunks are only playable once the
+            # whole thing is assembled. Fall back to one complete message.
+            audio, media_type = await tts.synthesize(reply)
+            await send(
+                {
+                    "type": "response_audio",
+                    "media_type": media_type,
+                    "audio_base64": base64.b64encode(audio).decode("ascii"),
+                }
+            )
+            return
+
+        index = 0
+        async for chunk in tts.stream(reply):
+            await send(
+                {
+                    "type": "response_audio_delta",
+                    "index": index,
+                    "sample_rate": sample_rate,
+                    "audio_base64": base64.b64encode(chunk).decode("ascii"),
+                }
+            )
+            index += 1
+        await send({"type": "response_audio_end", "chunks": index})

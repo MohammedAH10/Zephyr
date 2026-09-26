@@ -2,8 +2,7 @@
 
 import asyncio
 import sys
-
-import httpx
+from contextlib import contextmanager
 
 from app.config import settings
 from app.voice import tts
@@ -19,11 +18,6 @@ def check(name: str, condition: bool, extra: str = "") -> None:
     print(f"{'PASS' if condition else 'FAIL'}  {name}{'  ' + extra if extra else ''}")
     if not condition:
         failures.append(name)
-
-
-def mock_client(payload: bytes, status: int = 200) -> httpx.AsyncClient:
-    transport = httpx.MockTransport(lambda request: httpx.Response(status, content=payload))
-    return httpx.AsyncClient(transport=transport)
 
 
 def test_vad_endpoints_a_question() -> None:
@@ -82,37 +76,70 @@ def test_wav_roundtrip() -> None:
     check("frame_rms survives empty input", frame_rms(b"") == 0.0)
 
 
-async def test_tts_wraps_raw_pcm_as_wav() -> None:
-    original = settings.elevenlabs_output_format
-    settings.elevenlabs_output_format = "pcm_22050"
+@contextmanager
+def patched_client(chunks=(), error: Exception | None = None):
+    """Swap the ElevenLabs SDK for one yielding fixed chunks, or raising.
+
+    Patches the SDK rather than tts.stream, so the real streaming logic --
+    empty-chunk filtering and error wrapping -- is what gets exercised.
+    """
+    class FakeSpeech:
+        def stream(self, **_kwargs):
+            async def gen():
+                if error is not None:
+                    raise error
+                for chunk in chunks:
+                    yield chunk
+            return gen()
+
+    class FakeClient:
+        text_to_speech = FakeSpeech()
+
+    original = tts.client
+    tts.client = lambda: FakeClient()
     try:
-        async with mock_client(b"\x01\x02\x03\x04") as client:
-            audio, media_type = await tts.synthesize("hello", client)
-        check("pcm output is wrapped in wav", audio[:4] == b"RIFF", f"format={settings.elevenlabs_output_format}")
-        check("pcm output is served as audio/wav", media_type == "audio/wav")
+        yield
+    finally:
+        tts.client = original
+
+
+@contextmanager
+def patched_output_format(value):
+    original = settings.elevenlabs_output_format
+    settings.elevenlabs_output_format = value
+    try:
+        yield
     finally:
         settings.elevenlabs_output_format = original
 
 
-async def test_tts_passes_through_mp3() -> None:
-    original = settings.elevenlabs_output_format
-    settings.elevenlabs_output_format = "mp3_44100_128"
-    try:
-        async with mock_client(b"ID3fake-mp3-bytes") as client:
-            audio, media_type = await tts.synthesize("hello", client)
-        check("mp3 output is passed through untouched", audio == b"ID3fake-mp3-bytes")
-        check("mp3 output is served as audio/mpeg", media_type == "audio/mpeg")
-    finally:
-        settings.elevenlabs_output_format = original
+async def test_synthesize_wraps_raw_pcm_as_wav() -> None:
+    with patched_output_format("pcm_22050"), patched_client([b"\x01\x02", b"\x03\x04"]):
+        audio, media_type = await tts.synthesize("hello")
+    check("pcm output is wrapped in wav", audio[:4] == b"RIFF", f"format={settings.elevenlabs_output_format}")
+    check("pcm output is served as audio/wav", media_type == "audio/wav")
 
 
-async def test_tts_surfaces_provider_errors() -> None:
-    body = b'{"detail":{"message":"API key ID used as API key"}}'
-    async with mock_client(body, status=400) as client:
+async def test_synthesize_passes_through_mp3() -> None:
+    with patched_output_format("mp3_44100_128"), patched_client([b"ID3a", b"mp3b"]):
+        audio, media_type = await tts.synthesize("hello")
+    check("mp3 output is passed through untouched", audio == b"ID3amp3b")
+    check("mp3 output is served as audio/mpeg", media_type == "audio/mpeg")
+
+
+async def test_stream_skips_empty_chunks() -> None:
+    with patched_client([b"a", b"", b"b", b""]):
+        got = [chunk async for chunk in tts.stream("hello")]
+    check("empty chunks are dropped from the stream", got == [b"a", b"b"], f"got={got}")
+
+
+async def test_stream_surfaces_provider_errors() -> None:
+    with patched_client(error=RuntimeError('{"detail":{"message":"API key ID used as API key"}}')):
         try:
-            await tts.synthesize("hello", client)
+            async for _ in tts.stream("hello"):
+                pass
         except ProviderError as exc:
-            check("tts error explains the cause", "API key ID" in str(exc), str(exc)[:70])
+            check("tts error explains the cause", "API key" in str(exc), str(exc)[:80])
         else:
             check("tts error explains the cause", False, "no error raised")
 
@@ -167,9 +194,10 @@ async def main() -> int:
     test_splice_drops_the_repeated_words()
     test_splice_ignores_punctuation_and_case()
     test_vad_snapshot_lines_up_with_the_finished_turn()
-    await test_tts_wraps_raw_pcm_as_wav()
-    await test_tts_passes_through_mp3()
-    await test_tts_surfaces_provider_errors()
+    await test_synthesize_wraps_raw_pcm_as_wav()
+    await test_synthesize_passes_through_mp3()
+    await test_stream_skips_empty_chunks()
+    await test_stream_surfaces_provider_errors()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     return 1 if failures else 0
 

@@ -12,10 +12,11 @@ class Settings(BaseSettings):
 
     # ElevenLabs: text-to-speech
     elevenlabs_api_key: str
-    elevenlabs_base_url: str = "https://api.elevenlabs.io/v1"
     elevenlabs_voice_id: str
-    elevenlabs_model_id: str = "eleven_turbo_v2_5"
-    elevenlabs_output_format: str = "mp3_44100_128"
+    elevenlabs_model_id: str = "eleven_multilingual_v2"
+    # Raw PCM so streamed chunks can be decoded in the browser one at a time.
+    # An mp3 chunk on its own is not playable, so streaming requires pcm_*.
+    elevenlabs_output_format: str = "pcm_22050"
 
     # Audio capture contract with web/lib/audio.js
     audio_sample_rate: int = 16000

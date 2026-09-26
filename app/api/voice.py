@@ -131,6 +131,6 @@ async def process(file: UploadFile) -> Response:
             raise HTTPException(status_code=422, detail="Could not detect any speech in that clip.")
 
         reply = await llm.respond(transcript, llm.Conversation(), client)
-        spoken, media_type = await tts.synthesize(reply, client)
+        spoken, media_type = await tts.synthesize(reply)
 
     return Response(content=spoken, media_type=media_type)
