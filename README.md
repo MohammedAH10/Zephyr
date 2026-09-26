@@ -40,8 +40,9 @@ UI's settings panel.
 ## Checks
 
 ```bash
-uv run python scripts/test_offline.py                        # 30 checks, no API calls
+uv run python scripts/test_offline.py                        # 33 checks, no API calls
 uv run python scripts/verify_voice.py clip.wav --save out.mp3 # one real turn, end to end
+cd web && node tests/audio_queue.test.mjs                    # 8 checks on the audio queue
 ```
 
 `verify_voice.py` streams a 16 kHz mono WAV over the real WebSocket exactly
@@ -56,11 +57,21 @@ the same path the UI uses.
    dead air that ended the turn is trimmed off the tail.
 2. The utterance is recognized in one pass and sent to the model, with the
    last few exchanges of this connection for context.
-3. The reply is synthesized and returned base64-encoded with the media type
-   the browser should decode it as.
+3. The reply is synthesized with ElevenLabs and streamed back as it is
+   produced: one `response_audio_delta` per chunk carrying its index and
+   sample rate, then `response_audio_end`. The browser queues those chunks
+   and plays them back to back, so speech starts well before the reply is
+   finished.
+
+Nothing touches the disk at any point.
 
 Mic audio is dropped while a turn is in flight so Zephyr cannot answer its
 own voice through the speakers. Typed prompts skip recognition entirely.
+
+`ELEVENLABS_OUTPUT_FORMAT` must be a `pcm_*` format for streaming to work,
+since an mp3 chunk is not independently decodable. Setting an mp3 format
+still works but sends the reply as one message, so playback waits for the
+whole thing.
 
 ## Turning it down
 
@@ -72,6 +83,7 @@ If the mic cuts people off or interrupts too eagerly, these are the knobs:
 | `VAD_MIN_RMS` | raise to ignore a noisy room, lower for a quiet mic |
 | `VAD_SPEECH_START_MS` | longer run of sound required to start a turn |
 | `VAD_MAX_UTTERANCE_SECONDS` | splits very long questions |
+| `LLM_MAX_TOKENS` | shorter replies synthesize faster |
 
 `PRETRANSCRIBE_ENABLED` re-runs recognition while you are still speaking so
 only the tail is left to transcribe. It is off by default and not recommended:
