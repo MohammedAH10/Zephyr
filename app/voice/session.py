@@ -9,6 +9,7 @@ overlaps the draft so words spanning the split are not lost.
 import asyncio
 import base64
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 import httpx
@@ -156,13 +157,34 @@ class VoiceSession:
             return
 
         index = 0
+        pending = bytearray()
+        last_flush = time.monotonic()
         async for chunk in tts.stream(reply):
+            pending.extend(chunk)
+            # ElevenLabs emits very small chunks. Sending each one would mean
+            # thousands of WebSocket messages per reply, so batch them until
+            # there is enough audio to be worth a message.
+            elapsed_ms = (time.monotonic() - last_flush) * 1000
+            if len(pending) >= settings.tts_delta_bytes or elapsed_ms >= settings.tts_delta_max_ms:
+                await send(
+                    {
+                        "type": "response_audio_delta",
+                        "index": index,
+                        "sample_rate": sample_rate,
+                        "audio_base64": base64.b64encode(bytes(pending)).decode("ascii"),
+                    }
+                )
+                index += 1
+                pending.clear()
+                last_flush = time.monotonic()
+
+        if pending:
             await send(
                 {
                     "type": "response_audio_delta",
                     "index": index,
                     "sample_rate": sample_rate,
-                    "audio_base64": base64.b64encode(chunk).decode("ascii"),
+                    "audio_base64": base64.b64encode(bytes(pending)).decode("ascii"),
                 }
             )
             index += 1

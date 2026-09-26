@@ -41,11 +41,16 @@ class Settings(BaseSettings):
     pretranscribe_overlap_ms: int = 400
 
     # Conversation
-    llm_max_tokens: int = 400
+    llm_max_tokens: int = 250
     llm_temperature: float = 0.6
     history_turns: int = 8
 
-    request_timeout_seconds: float = 45.0
+    # Streamed audio is batched so one reply is not thousands of WebSocket
+    # messages. ~80ms of 22kHz mono PCM is about 3.5KB.
+    tts_delta_bytes: int = 3500
+    tts_delta_max_ms: int = 80
+
+    request_timeout_seconds: float = 120.0
 
     @property
     def tts_media_type(self) -> str:
