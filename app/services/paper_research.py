@@ -169,7 +169,10 @@ STOPWORDS = {
 def _arxiv_query(query: str) -> str:
     words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in STOPWORDS][:6]
     if not words:
-        return ""
+        # Intent-only prompts such as "latest research" have no topic terms.
+        # Search broad research categories by newest submission instead of
+        # returning before contacting arXiv.
+        return "cat:cs.* OR cat:stat.* OR cat:math.*"
     return " AND ".join(f"all:{word}" for word in words)
 
 
@@ -205,7 +208,7 @@ async def search_papers(
                 "search_query": search_query,
                 "start": 0,
                 "max_results": limit,
-                "sortBy": "relevance",
+                "sortBy": "submittedDate" if search_query.startswith("cat:") else "relevance",
             },
         )
         response.raise_for_status()

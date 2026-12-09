@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, Response
 
 from app.core.config import settings
@@ -21,6 +21,7 @@ from graph.agent import agent
 
 router = APIRouter(prefix="/voice", tags=["voice"])
 logger = logging.getLogger(__name__)
+MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 async def _run_agent(transcript: str, history: list[dict]) -> str:
@@ -67,7 +68,9 @@ async def briefing_offer():
 
 @router.post("/process")
 async def process_audio(file: UploadFile):
-    audio_bytes = await file.read()
+    audio_bytes = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Audio upload exceeds the 25 MB limit.")
     transcript = await transcribe(audio_bytes, file.filename or "audio.wav")
     response_text = clean_for_speech(
         await _run_agent(transcript, []),
@@ -147,12 +150,14 @@ async def realtime_voice(websocket: WebSocket):
                                 "audio_base64": base64.b64encode(bytes(pending)).decode("ascii"),
                             }
                         )
-                    await safe_send({"type": "response_audio_end"})
-                    return
+                    if chunks_sent:
+                        await safe_send({"type": "response_audio_end"})
+                        return
                 except Exception:
                     logger.exception("Streaming text-to-speech failed")
-                    await safe_send({"type": "response_audio_end", "error": True})
                     if chunks_sent:
+                        # Let already queued audio finish cleanly.
+                        await safe_send({"type": "response_audio_end"})
                         return
 
             audio, media_type = await text_to_speech(spoken)
