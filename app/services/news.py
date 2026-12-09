@@ -1,9 +1,12 @@
 import asyncio
+import time
 from xml.etree import ElementTree
 
 import feedparser
 import httpx
-from duckduckgo_search import DDGS 
+from duckduckgo_search import DDGS
+
+from app.core.config import settings
 
 # Arxiv API client
 ARXIV_URL = (
@@ -13,30 +16,34 @@ ARXIV_URL = (
 )
 
 # Feeds from HF and TowardsDataScience
-# TO DO: Add more feeds later
 FEEDS = {
     "huggingface": "https://huggingface.co/blog/feed.xml",
     "towards_data_science": "https://towardsdatascience.com/feed",
 }
 
+# A briefing does not need to be fetched again on every "yes".
+_cache: dict[str, object] = {"items": [], "at": 0.0}
+
+
 async def _fetch_text(client: httpx.AsyncClient, url: str) -> str:
-    response = await client.get(url, timeout=20.0, follow_redirects=True)
+    response = await client.get(url, timeout=8.0, follow_redirects=True)
     response.raise_for_status()
-    return response.text 
+    return response.text
+
 
 def _parse_arxiv(xml_text: str) -> list[dict]:
     root = ElementTree.fromstring(xml_text)
-    ns = {'atom': 'http://www.w3.org/2005/Atom'}
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
     items = []
 
-    for entry in root.findall('atom:entry', ns):
-        title = (entry.findtext('atom:title', namespaces=ns or "").strip())
-        summary = (entry.findtext('atom:summary', namespaces=ns or "").strip())
+    for entry in root.findall("atom:entry", ns):
+        title = (entry.findtext("atom:title", namespaces=ns) or "").strip()
+        summary = (entry.findtext("atom:summary", namespaces=ns) or "").strip()
         link = ""
 
-        for link_node in entry.findall('atom:link', ns):
+        for link_node in entry.findall("atom:link", ns):
             if link_node.attrib.get("rel") == "alternate":
-                link = link_node.attrib.get("href")
+                link = link_node.attrib.get("href", "")
                 break
 
         items.append(
@@ -49,6 +56,7 @@ def _parse_arxiv(xml_text: str) -> list[dict]:
         )
 
     return items
+
 
 def _parse_feed(source: str, feed_text: str) -> list[dict]:
     parsed = feedparser.parse(feed_text)
@@ -66,6 +74,7 @@ def _parse_feed(source: str, feed_text: str) -> list[dict]:
 
     return items
 
+
 def _search_web(query: str, max_results: int = 5) -> list[dict]:
     results = []
     with DDGS() as ddgs:
@@ -80,11 +89,11 @@ def _search_web(query: str, max_results: int = 5) -> list[dict]:
             )
     return results
 
-async def fetch_latest_ai_news() -> list[dict]:
+
+async def _collect() -> list[dict]:
     items: list[dict] = []
 
-    # Fetch Arxiv news
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
         arxiv_xml, hf_feed, tds_feed = await asyncio.gather(
             _fetch_text(client, ARXIV_URL),
             _fetch_text(client, FEEDS["huggingface"]),
@@ -100,21 +109,48 @@ async def fetch_latest_ai_news() -> list[dict]:
 
         if not isinstance(tds_feed, Exception):
             items.extend(_parse_feed("towards_data_science", tds_feed))
-    
-    try:
-        web_results = await asyncio.wait_for(
-            asyncio.to_thread(
-                _search_web,
-                "Latest AI machine learning LLM research breakthroughs site:arxiv.org OR site:huggingface.co",
-                5,
-            ),
-            timeout=6.0,
-        )
-        items.extend(web_results)
-    except Exception:
-        pass
+
+    # DuckDuckGo is slow and often rate-limited. It is off by default so a
+    # spoken briefing never waits 6+ seconds for a web search.
+    if settings.news_web_search_enabled:
+        try:
+            web_results = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _search_web,
+                    "Latest AI machine learning LLM research breakthroughs "
+                    "site:arxiv.org OR site:huggingface.co",
+                    5,
+                ),
+                timeout=5.0,
+            )
+            items.extend(web_results)
+        except Exception:
+            pass
 
     return items[:20]
+
+
+async def fetch_latest_ai_news(force: bool = False) -> list[dict]:
+    now = time.monotonic()
+    cached = _cache["items"]
+    if (
+        not force
+        and isinstance(cached, list)
+        and cached
+        and now - float(_cache["at"]) < settings.news_cache_ttl_seconds
+    ):
+        return cached
+
+    try:
+        items = await asyncio.wait_for(_collect(), timeout=settings.news_timeout_seconds)
+    except Exception:
+        items = cached if isinstance(cached, list) else []
+
+    if items:
+        _cache["items"] = items
+        _cache["at"] = now
+    return items
+
 
 def format_sources_for_llm(sources: list[dict]) -> str:
     blocks = []
@@ -127,7 +163,9 @@ def format_sources_for_llm(sources: list[dict]) -> str:
 
     return "\n\n".join(blocks)
 
+
 if __name__ == "__main__":
+
     async def _main():
         news = await fetch_latest_ai_news()
         print(f"Fetched {len(news)} items\n")

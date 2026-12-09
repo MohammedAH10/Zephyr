@@ -12,6 +12,8 @@ from xml.etree import ElementTree
 
 import httpx
 
+from app.core.config import settings
+
 ARXIV_SEARCH_URL = "https://export.arxiv.org/api/query"
 ARXIV_QUERY = 'all:"{query}" AND (cat:cs.AI OR cat:cs.LG OR cat:cs.CL)'
 GITHUB_SEARCH_URL = "https://api.github.com/search/repositories"
@@ -19,9 +21,11 @@ GITHUB_RAW_README_URL = "https://api.github.com/repos/{owner}/{name}/readme"
 
 _SESSION_TTL_SECONDS = 600
 _REPO_CACHE_TTL_SECONDS = 300
+_PAPER_CACHE_TTL_SECONDS = 300
 
 _session: dict[str, Any] = {"query": None, "papers": [], "at": 0.0}
 _repo_cache: dict[str, Any] = {"data": {}, "at": 0.0}
+_paper_cache: dict[str, Any] = {"data": {}, "at": 0.0}
 
 
 def _strip(text: str) -> str:
@@ -66,7 +70,7 @@ async def _github_search(query: str, limit: int = 3) -> list[dict[str, Any]]:
     if cached is not None:
         return cached
 
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
         response = await client.get(
             GITHUB_SEARCH_URL,
             params={"q": query, "sort": "stars", "order": "desc", "per_page": limit},
@@ -89,10 +93,14 @@ async def _github_search(query: str, limit: int = 3) -> list[dict[str, Any]]:
         return repos
 
 
-async def _find_github_repos(title: str, limit: int = 3) -> list[dict[str, Any]]:
+async def _find_github_repos(
+    title: str,
+    limit: int = 3,
+    allow_html_fallback: bool = False,
+) -> list[dict[str, Any]]:
     """Find GitHub repos for a paper: quoted full title first, then a
-    shortened title query. Falls back to scraping the GitHub HTML search
-    page when the search API is rate-limited."""
+    shortened title query. The HTML fallback is slow and only used when
+    the caller explicitly asks for code."""
     short = re.sub(r"[:]+$", "", title.strip()).strip()
     if not short:
         return []
@@ -101,7 +109,7 @@ async def _find_github_repos(title: str, limit: int = 3) -> list[dict[str, Any]]
     if not repos and len(short.split()) >= 4:
         words = " ".join(short.split()[:8])
         repos = await _github_search(f'"{words}"', limit=limit)
-    if not repos:
+    if not repos and allow_html_fallback:
         repos = await _github_html_search(short, limit=limit)
 
     return repos
@@ -109,7 +117,7 @@ async def _find_github_repos(title: str, limit: int = 3) -> list[dict[str, Any]]
 
 async def _github_html_search(title: str, limit: int = 3) -> list[dict[str, Any]]:
     """Rate-limit-free fallback: scrape the GitHub HTML search page."""
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
         response = await client.get(
             "https://github.com/search",
             params={"q": f'"{title}"', "type": "repositories"},
@@ -150,8 +158,11 @@ async def _github_html_search(title: str, limit: int = 3) -> list[dict[str, Any]
 
 STOPWORDS = {
     "a", "an", "the", "of", "for", "on", "in", "to", "with", "and", "or",
-    "how", "do", "i", "can", "me", "you", "is", "it", "that", "this",
-    "what", "build", "building", "make", "making", "want", "wanting",
+    "how", "do", "did", "does", "i", "can", "me", "you", "is", "it", "that", "this",
+    "what", "whats", "build", "building", "make", "making", "want", "wanting",
+    "find", "found", "latest", "recent", "recently", "important", "new",
+    "tell", "about", "please", "could", "would", "should", "give", "show",
+    "anything", "something", "paper", "papers", "research", "explain",
 }
 
 
@@ -162,13 +173,32 @@ def _arxiv_query(query: str) -> str:
     return " AND ".join(f"all:{word}" for word in words)
 
 
-async def search_papers(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """Live arXiv search for the query, with GitHub repos attached."""
+async def search_papers(
+    query: str,
+    limit: int = 5,
+    include_repos: bool = False,
+) -> list[dict[str, Any]]:
+    """Live arXiv search for the query.
+
+    GitHub repo lookup is opt-in because it can take 10-45 seconds. For a
+    spoken answer the paper abstract alone is enough; only the "get me the
+    code" flow needs repositories.
+    """
     search_query = _arxiv_query(query)
     if not search_query:
         return []
 
-    async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+    now = time.monotonic()
+    if now - float(_paper_cache["at"]) > _PAPER_CACHE_TTL_SECONDS:
+        _paper_cache["data"] = {}
+        _paper_cache["at"] = now
+
+    cache_key = f"{search_query}|{limit}|{include_repos}"
+    cached = _paper_cache["data"].get(cache_key)
+    if cached is not None:
+        return cached
+
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
         response = await client.get(
             ARXIV_SEARCH_URL,
             params={
@@ -185,25 +215,35 @@ async def search_papers(query: str, limit: int = 5) -> list[dict[str, Any]]:
     if not papers:
         return []
 
-    # attach GitHub repos concurrently (best effort, per-paper deadline)
-    async def attach(paper: dict[str, Any]) -> dict[str, Any]:
+    if include_repos:
+        # Attach GitHub repos concurrently, but never let code lookup
+        # dominate the response time.
+        async def attach(paper: dict[str, Any]) -> dict[str, Any]:
+            try:
+                paper["code_repos"] = await asyncio.wait_for(
+                    _find_github_repos(
+                        paper.get("title", ""),
+                        allow_html_fallback=True,
+                    ),
+                    timeout=6.0,
+                )
+            except Exception:
+                paper["code_repos"] = []
+            return paper
+
         try:
-            paper["code_repos"] = await asyncio.wait_for(
-                _find_github_repos(paper.get("title", "")), timeout=12.0
+            papers = await asyncio.wait_for(
+                asyncio.gather(*(attach(paper) for paper in papers)),
+                timeout=settings.research_timeout_seconds,
             )
         except Exception:
+            for paper in papers:
+                paper.setdefault("code_repos", [])
+    else:
+        for paper in papers:
             paper["code_repos"] = []
-        return paper
 
-    try:
-        papers = await asyncio.wait_for(
-            asyncio.gather(*(attach(paper) for paper in papers)), timeout=45.0
-        )
-    except Exception:
-        papers = [{"title": p.get("title", ""), "arxiv_id": p.get("arxiv_id", ""),
-                   "abstract": p.get("abstract", ""), "paper_url": p.get("paper_url", ""),
-                   "published": p.get("published", ""), "code_repos": []} for p in papers]
-
+    _paper_cache["data"][cache_key] = papers
     return papers
 
 
@@ -226,7 +266,7 @@ async def fetch_github_readme(repo_url: str, max_chars: int = 6000) -> str | Non
         return None
     owner, name = match.group(1), match.group(2)
 
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
         for branch in ("HEAD", "main", "master"):
             response = await client.get(
                 f"https://raw.githubusercontent.com/{owner}/{name}/{branch}/README.md"
@@ -254,7 +294,7 @@ def format_papers_for_llm(papers: list[dict[str, Any]]) -> str:
             f"[{index}] {paper.get('title', '(untitled)')}\n"
             f"arXiv: {paper.get('paper_url', '')}\n"
             f"Published: {paper.get('published', '')}\n"
-            f"Abstract: {paper.get('abstract', '')[:900]}{repo_text}"
+            f"Abstract: {paper.get('abstract', '')[:600]}{repo_text}"
         )
     return "\n\n".join(blocks)
 
