@@ -1,7 +1,9 @@
+import asyncio
 from typing import Literal, TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from app.core.config import settings
 from app.services.groq import generate_response
 from app.services.news import fetch_latest_ai_news, format_sources_for_llm
 from app.services.paper_research import (
@@ -24,6 +26,12 @@ SCHEDULE_MESSAGE = (
     "Whenever you're ready, just say something like 'report now' or 'give me the briefing'."
 )
 
+NO_RESEARCH_MESSAGE = (
+    "I couldn't find anything solid on that in my research sources right now. "
+    "Try asking again with a little more detail."
+)
+
+
 class AgentState(TypedDict, total=False):
     transcript: str
     intent: str
@@ -34,10 +42,55 @@ class AgentState(TypedDict, total=False):
     code_context: str
     live: bool
     response: str
+    history: list[dict]
 
-def classify_intent(transcript: str) -> str:
-    text = transcript.lower().strip()
 
+def _last_assistant_message(history: list[dict] | None) -> str:
+    for turn in reversed(history or []):
+        if turn.get("role") == "assistant":
+            return str(turn.get("content", ""))
+    return ""
+
+
+def _contains_any(text: str, phrases: list[str]) -> bool:
+    return any(phrase in text for phrase in phrases)
+
+
+def _is_followup(text: str, history: list[dict] | None) -> bool:
+    if not history:
+        return False
+    words = text.split()
+    if len(words) > 6:
+        return False
+    followup_starts = (
+        "and ",
+        "but ",
+        "so ",
+        "then ",
+        "what about",
+        "how about",
+        "why",
+        "how",
+        "more",
+        "continue",
+        "go on",
+        "elaborate",
+        "explain",
+        "tell me more",
+        "can you explain",
+    )
+    return text.startswith(followup_starts) or text in {"more", "continue", "go on", "why"}
+
+
+def classify_intent(transcript: str, history: list[dict] | None = None) -> str:
+    """Route a spoken turn.
+
+    The previous version matched very broad words ("now", "tell me",
+    "how do i"), which sent ordinary questions into the slow live-research
+    path. This version only routes to research/build when the user clearly
+    asks for it, and sends everything else to fast chat.
+    """
+    text = " ".join((transcript or "").lower().split())
     if not text:
         return "offer"
 
@@ -47,6 +100,8 @@ def classify_intent(transcript: str) -> str:
         "not now",
         "remind me",
         "another time",
+        "hold off",
+        "hold the briefing",
     ]
 
     code_keywords = [
@@ -60,101 +115,190 @@ def classify_intent(transcript: str) -> str:
         "where can i find the repo",
         "where's the code",
         "where is the code",
+        "source code",
+        "clone the repo",
         "github",
         "git repo",
     ]
 
-    build_keywords = [
-        "how do i",
-        "how can i",
+    build_phrases = [
+        "how do i build",
+        "how can i build",
+        "how do i make",
+        "how can i make",
+        "how do i create",
+        "how can i create",
         "want to build",
         "wanna build",
         "want to make",
-        "build me",
+        "want to create",
         "help me build",
         "help me make",
         "help me create",
         "can you build",
         "can you make",
+        "can you create",
+        "build me",
+        "make me",
+        "create me",
         "build a",
         "build an",
         "build the",
         "make a",
         "make an",
+        "make the",
         "create a",
         "create an",
+        "create the",
         "get started with",
         "getting started",
     ]
 
-    intelligence_keywords = [
+    intelligence_phrases = [
         "paper",
         "papers",
-        "research",
-        "intelligence",
+        "arxiv",
+        "latest research",
+        "recent research",
+        "research on",
+        "search for",
+        "look up",
+        "find papers",
         "what did you find",
         "anything important",
         "important update",
-        "recent research",
-        "latest research",
         "trend",
         "timeline",
         "concept",
         "implementation",
-        "implement",
-        "repo",
-        "repository",
-        "method",
-        "architecture",
-        "costudy",
-        "co-study",
-        "study this",
         "walk me through",
         "how did they build",
         "how did they implement",
     ]
 
-    report_keywords = [
+    report_phrases = [
         "report now",
-        "yes",
-        "go ahead",
-        "tell me",
-        "brief me",
         "give me the briefing",
-        "report",
-        "now",
-        "sure",
+        "brief me",
+        "what's the news",
+        "what is the news",
+        "latest news",
+        "the news",
     ]
 
-    offer_keywords = ["hello", "hi", "hey", "start", "zephyr"]
+    confirmations = {
+        "yes",
+        "yeah",
+        "yep",
+        "sure",
+        "ok",
+        "okay",
+        "go ahead",
+        "do it",
+        "tell me",
+        "report",
+        "now",
+    }
 
-    if any(keyword in text for keyword in schedule_keywords):
+    greetings = {
+        "hello",
+        "hi",
+        "hey",
+        "start",
+        "zephyr",
+        "hey zephyr",
+        "ok zephyr",
+    }
+
+    # Small coding asks ("write a function that reverses a string") are
+    # answered directly; sending them to paper search just adds latency.
+    small_code_phrases = [
+        "function",
+        "script",
+        "snippet",
+        "regex",
+        "one-liner",
+        "sql query",
+        "unit test",
+    ]
+
+    if _contains_any(text, schedule_keywords):
         return "schedule"
-    if any(keyword in text for keyword in code_keywords):
+    if _contains_any(text, code_keywords):
         return "get_code"
-    if any(keyword in text for keyword in build_keywords):
+    if _contains_any(text, small_code_phrases) and not _contains_any(
+        text, ["paper", "papers", "research", "arxiv"]
+    ):
+        return "chat"
+    if _contains_any(text, build_phrases):
         return "build"
-    if any(keyword in text for keyword in intelligence_keywords):
+    if _contains_any(text, intelligence_phrases):
         return "intelligence"
-    if any(keyword in text for keyword in report_keywords):
+    if _contains_any(text, report_phrases) or "briefing" in text:
         return "report"
-    if any(keyword in text for keyword in offer_keywords):
+
+    if text in confirmations:
+        last = _last_assistant_message(history).lower()
+        if "would you like me to report" in last or "briefing" in last:
+            return "report"
+        return "chat"
+
+    if text in greetings:
         return "offer"
+
+    if _is_followup(text, history):
+        return "chat"
+
     return "chat"
 
 
+def _history_messages(state: AgentState) -> list[dict]:
+    """Return the last N conversation messages, oldest first."""
+    history = state.get("history") or []
+    limit = max(0, settings.history_turns * 2)
+    return [dict(turn) for turn in history[-limit:]] if limit else []
+
+
+def _voice_system_prompt(extra: str = "") -> str:
+    base = (
+        "You are Zephyr, a sharp, friendly voice assistant. "
+        "Keep spoken replies short: usually one or two sentences, and never more than four "
+        "unless the user explicitly asks for detail. "
+        "Never use markdown, bullet points, numbered lists, emojis, URLs, code blocks, "
+        "or raw code; describe code in plain spoken words instead. "
+        "Use the conversation history to understand follow-up questions. "
+        "If you are not sure about something, say so briefly instead of inventing details."
+    )
+    return f"{base} {extra}".strip()
+
+
 async def detect_intent(state: AgentState) -> AgentState:
-    return {"intent": classify_intent(state.get("transcript", ""))}
+    return {
+        "intent": classify_intent(
+            state.get("transcript", ""),
+            state.get("history"),
+        )
+    }
+
 
 async def offer_briefing(_: AgentState) -> AgentState:
     return {"response": OFFER_MESSAGE}
 
+
 async def handle_schedule(_: AgentState) -> AgentState:
     return {"response": SCHEDULE_MESSAGE}
 
+
 async def fetch_sources(_: AgentState) -> AgentState:
-    sources = await fetch_latest_ai_news()
+    try:
+        sources = await asyncio.wait_for(
+            fetch_latest_ai_news(),
+            timeout=settings.news_timeout_seconds + 2,
+        )
+    except Exception:
+        sources = []
     return {"sources": sources}
+
 
 async def summarize_briefing(state: AgentState) -> AgentState:
     sources = state.get("sources", [])
@@ -170,15 +314,12 @@ async def summarize_briefing(state: AgentState) -> AgentState:
     message = [
         {
             "role": "system",
-            "content": (
-                "You are Zephyr, a conversational voice assistant. "
+            "content": _voice_system_prompt(
                 "Summarize the latest AI/ML/tech developments for spoken delivery. "
-                "Sound natural, warm, and concise. "
-                "Use short sentences. Avoid markdown, bullet symbols, and URLs. "
-                "Group related items together. "
-                "Keep the whole briefing under about 90 seconds when read aloud."
+                "Group related items together and keep the whole briefing under about 60 seconds."
             ),
         },
+        *_history_messages(state),
         {
             "role": "user",
             "content": (
@@ -188,14 +329,19 @@ async def summarize_briefing(state: AgentState) -> AgentState:
         },
     ]
 
-    response = await generate_response(message, max_tokens=500)
+    response = await generate_response(message, max_tokens=500, temperature=0.4)
     return {"response": response}
+
 
 async def retrieve_intelligence(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
+
     results = research_store.search(transcript, limit=5)
 
-    if not results and any(word in transcript.lower() for word in ["today", "latest", "recent", "important"]):
+    if not results and any(
+        word in transcript.lower()
+        for word in ["today", "latest", "recent", "important", "find", "search", "paper"]
+    ):
         results = research_store.important(limit=5, min_score=0.0)
 
     if results:
@@ -204,12 +350,24 @@ async def retrieve_intelligence(state: AgentState) -> AgentState:
             "live": False,
         }
 
-    # no processed intelligence: go live to the internet
-    papers = await search_papers(transcript, limit=4)
+    if not settings.live_research_enabled:
+        return {"intelligence_context": "", "live": False}
+
+    # Live search is useful, but it must never hold the voice turn hostage.
+    try:
+        papers = await asyncio.wait_for(
+            search_papers(transcript, limit=4, include_repos=False),
+            timeout=settings.research_timeout_seconds,
+        )
+    except Exception:
+        papers = []
+
     if not papers:
         return {"intelligence_context": "", "live": True}
+
     save_session(transcript, papers)
     return {"intelligence_context": format_papers_for_llm(papers), "live": True}
+
 
 async def intelligence_response(state: AgentState) -> AgentState:
     context = state.get("intelligence_context", "")
@@ -217,31 +375,23 @@ async def intelligence_response(state: AgentState) -> AgentState:
     live = state.get("live", False)
 
     if not context:
-        return {
-            "response": (
-                "I tried to look this up live, but I couldn't reach my research sources right now. "
-                "Want me to try again in a moment?"
-            )
-        }
+        return {"response": NO_RESEARCH_MESSAGE}
 
     system_hint = (
-        "These are live research results fetched just now from arXiv and GitHub."
+        "These are live research results fetched just now from arXiv."
         if live
         else "Use the retrieved intelligence records as your source of truth."
     )
     message = [
         {
             "role": "system",
-            "content": (
-                "You are Zephyr, a research intelligence voice assistant. "
+            "content": _voice_system_prompt(
                 f"{system_hint} "
-                "Help the user understand recent AI research, implementation relevance, concepts, and practical next steps. "
-                "Mention paper titles and available repositories when useful. "
-                "Do not invent implementation details that are not in the retrieved context. "
-                "If the evidence is weak, say what is missing. "
-                "Keep the answer concise and natural for spoken delivery."
+                "Answer the user's question directly first, then add one or two key details. "
+                "Mention paper titles when useful. Do not invent implementation details."
             ),
         },
+        *_history_messages(state),
         {
             "role": "user",
             "content": (
@@ -251,45 +401,72 @@ async def intelligence_response(state: AgentState) -> AgentState:
         },
     ]
 
-    response = await generate_response(message, max_tokens=1400)
+    response = await generate_response(message, max_tokens=400, temperature=0.4)
     return {"response": response}
+
 
 async def live_paper_search(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
-    papers = await search_papers(transcript, limit=4)
+    try:
+        papers = await asyncio.wait_for(
+            search_papers(transcript, limit=4, include_repos=False),
+            timeout=settings.research_timeout_seconds,
+        )
+    except Exception:
+        papers = []
+
     if not papers:
         return {"papers": [], "paper_context": ""}
     save_session(transcript, papers)
     return {"papers": papers, "paper_context": format_papers_for_llm(papers)}
+
+
+async def _answer_directly(state: AgentState, hint: str) -> str:
+    """Answer without research context, used when a lookup comes up empty."""
+    message = [
+        {
+            "role": "system",
+            "content": _voice_system_prompt(hint),
+        },
+        *_history_messages(state),
+        {"role": "user", "content": state.get("transcript", "")},
+    ]
+    try:
+        return await asyncio.wait_for(
+            generate_response(message, max_tokens=settings.llm_max_tokens),
+            timeout=settings.chat_timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        return "I'm taking too long to answer that. Could you try again?"
+
 
 async def build_response(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
     context = state.get("paper_context", "")
 
     if not context:
-        return {
-            "response": (
-                "I searched for research on that, but I couldn't find relevant papers right now. "
-                "Try asking again with a bit more detail, like 'build a voice assistant that summarizes my inbox'."
-            )
-        }
+        # Research came up empty (common for small coding requests). Answer
+        # the question directly instead of failing with a research message.
+        response = await _answer_directly(
+            state,
+            "The user wants help building or writing something. Give a short, "
+            "practical spoken answer with the key steps, in plain words. "
+            "Do not include code blocks, and do not mention searching for papers.",
+        )
+        return {"response": response}
 
     message = [
         {
             "role": "system",
-            "content": (
-                "You are Zephyr, a voice assistant that helps people build things by grounding "
-                "their ideas in real research. "
-                "Pick the single most relevant paper for what the user wants to build. "
-                "Explain, in simple steps, how to implement that approach themselves. "
-                "Break it down like you would for a capable developer who is new to the topic: "
-                "core idea, main components, rough data/model setup, and an end-to-end flow. "
-                "Keep sentences short and natural for spoken delivery. "
-                "Avoid markdown, bullet symbols, and complex URLs. "
-                "Mention the GitHub repo if one is listed. "
-                "End by offering to pull up the actual code from GitHub and walk through it."
+            "content": _voice_system_prompt(
+                "You help people build things by grounding their ideas in real research. "
+                "Pick the single most relevant paper and explain only its core idea and the two or three "
+                "main components. Do not list paper titles, do not mention more than one paper, "
+                "do not include URLs, and do not use markdown. "
+                "Finish by offering to walk through the implementation."
             ),
         },
+        *_history_messages(state),
         {
             "role": "user",
             "content": (
@@ -299,8 +476,9 @@ async def build_response(state: AgentState) -> AgentState:
         },
     ]
 
-    response = await generate_response(message, max_tokens=1500)
+    response = await generate_response(message, max_tokens=260, temperature=0.3)
     return {"response": response}
+
 
 async def fetch_code(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
@@ -310,7 +488,13 @@ async def fetch_code(state: AgentState) -> AgentState:
         session = get_recent_session()
         papers = session.get("papers", []) if session else []
     if not papers:
-        papers = await search_papers(transcript, limit=3)
+        try:
+            papers = await asyncio.wait_for(
+                search_papers(transcript, limit=3, include_repos=True),
+                timeout=settings.research_timeout_seconds + 4,
+            )
+        except Exception:
+            papers = []
         if papers:
             save_session(transcript, papers)
 
@@ -322,7 +506,12 @@ async def fetch_code(state: AgentState) -> AgentState:
             )
         }
 
-    best = max(papers, key=lambda p: max((r.get("stars") or 0) for r in p.get("code_repos", [])) if p.get("code_repos") else -1)
+    best = max(
+        papers,
+        key=lambda p: max((r.get("stars") or 0) for r in p.get("code_repos", []))
+        if p.get("code_repos")
+        else -1,
+    )
     repos = best.get("code_repos", [])
 
     if not repos:
@@ -334,7 +523,14 @@ async def fetch_code(state: AgentState) -> AgentState:
             )
         }
 
-    readme = await fetch_github_readme(repos[0]["url"])
+    try:
+        readme = await asyncio.wait_for(
+            fetch_github_readme(repos[0]["url"]),
+            timeout=10.0,
+        )
+    except Exception:
+        readme = None
+
     code_context = (
         f"Paper: {best.get('title', '')}\n"
         f"arXiv: {best.get('paper_url', '')}\n"
@@ -346,16 +542,13 @@ async def fetch_code(state: AgentState) -> AgentState:
     message = [
         {
             "role": "system",
-            "content": (
-                "You are Zephyr, a voice assistant helping the user work with a real GitHub repository. "
-                "Walk them through getting this code running: what the repo implements, "
-                "how to clone and install it, and how to try a first run. "
-                "Use the README as your source of truth. "
-                "Keep sentences short and natural for spoken delivery. "
-                "Avoid markdown and bullet symbols. "
+            "content": _voice_system_prompt(
+                "Walk the user through getting this repository running: what it implements, "
+                "how to install it, and how to try a first run. Use the README as your source of truth. "
                 "Mention the repo URL at the end."
             ),
         },
+        *_history_messages(state),
         {
             "role": "user",
             "content": (
@@ -365,28 +558,37 @@ async def fetch_code(state: AgentState) -> AgentState:
         },
     ]
 
-    response = await generate_response(message, max_tokens=1200)
+    response = await generate_response(message, max_tokens=400, temperature=0.4)
     return {"response": response}
+
 
 async def general_chat(state: AgentState) -> AgentState:
     message = [
         {
             "role": "system",
-            "content": (
-                "You are Zephyr, a helpful voice assistant. "
-                "Respond concisely and naturally. "
-                "If the user seems interested in AI news, you may offer a briefing. "
-                "If the user asks about research intelligence, recent papers, concepts, trends, or implementation details, "
-                "offer to search live: say you can look it up now, and they can ask like 'research retrieval augmented generation'."
+            "content": _voice_system_prompt(
+                "If the user asks about recent AI research or papers, you may offer to look it up. "
+                "Do not pretend you already searched unless the context contains results."
             ),
         },
+        *_history_messages(state),
         {"role": "user", "content": state.get("transcript", "")},
     ]
-    response = await generate_response(message)
+    try:
+        response = await asyncio.wait_for(
+            generate_response(message, max_tokens=settings.llm_max_tokens),
+            timeout=settings.chat_timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        response = "I'm taking too long to answer that. Could you try again?"
     return {"response": response}
 
-def route_by_intent(state: AgentState) -> Literal["offer", "report", "schedule", "chat", "intelligence", "build", "get_code"]:
+
+def route_by_intent(
+    state: AgentState,
+) -> Literal["offer", "report", "schedule", "chat", "intelligence", "build", "get_code"]:
     return state["intent"]  # type: ignore[return-value]
+
 
 workflow = StateGraph(AgentState)
 
