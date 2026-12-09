@@ -24,6 +24,14 @@ export const AudioEngine = {
   pcmStreamActive: false,
   pcmEndResolve: null,
 
+  // Streamed playback: chunks are queued and played back to back, so speech
+  // starts before the whole reply has arrived.
+  streamQueue: [],
+  streamSource: null,
+  streamToken: 0,
+  streamWaiters: [],
+  streamOpen: false,
+
   async ensure() {
     if (!this.ctx) {
       this.ctx = new AudioContext();
@@ -223,6 +231,85 @@ export const AudioEngine = {
       }
       this.ttsSource = null;
     }
+    this.stopTTSStream();
+  },
+
+  /** Queue a chunk of raw PCM16 mono audio and start playing it if idle.
+   *  `index` is the chunk's position in the reply; 0 means a new utterance is
+   *  starting, so anything still queued or playing from the last one is cut.
+   *  Returns false when the chunk is unusable. */
+  async pushTTSChunk(samples, sampleRate, index = 0) {
+    await this.ensure();
+    if (!samples || !samples.length) return false;
+
+    if (index === 0) this._resetStream();
+    this.streamOpen = true;
+
+    const frames = samples.length;
+    const buffer = this.ctx.createBuffer(1, frames, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < frames; i++) data[i] = samples[i] / 32768;
+    this.streamQueue.push(buffer);
+
+    if (!this.streamSource) this._drainStream();
+    return true;
+  },
+
+  /** Resolve once every queued chunk has finished playing. */
+  endTTSStream() {
+    return new Promise((resolve) => {
+      this.streamWaiters.push(resolve);
+      this._settleStream();
+    });
+  },
+
+  _drainStream() {
+    const buffer = this.streamQueue.shift();
+    if (!buffer) {
+      this._settleStream();
+      return;
+    }
+    const token = ++this.streamToken;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.analyser);
+    source.connect(this.ttsGain);
+    source.onended = () => {
+      if (token !== this.streamToken) return;
+      source.disconnect();
+      this.streamSource = null;
+      this._drainStream();
+    };
+    this.streamSource = source;
+    source.start();
+  },
+
+  _settleStream() {
+    if (this.streamSource || this.streamQueue.length) return;
+    this.streamOpen = false;
+    const waiters = this.streamWaiters.splice(0);
+    waiters.forEach((resolve) => resolve());
+  },
+
+  _resetStream() {
+    this.streamToken++;
+    if (this.streamSource) {
+      try {
+        this.streamSource.onended = null;
+        this.streamSource.stop();
+      } catch (_) {
+        /* already stopped */
+      }
+      this.streamSource.disconnect();
+      this.streamSource = null;
+    }
+    this.streamQueue.length = 0;
+    this.streamWaiters.length = 0;
+  },
+
+  stopTTSStream() {
+    this._resetStream();
+    this._settleStream();
   },
 };
 

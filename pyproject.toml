@@ -1,25 +1,25 @@
 [project]
 name = "zephyr"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "Zephyr voice assistant backend"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "datasets>=5.0.0",
-    "duckduckgo-search>=8.1.1",
-    "elevenlabs>=2.58.0",
-    "fastapi>=0.139.0",
-    "feedparser>=6.0.12",
-    "groq>=1.5.0",
+    "elevenlabs>=2.0",
+    "fastapi>=0.115.0",
     "httpx>=0.28.1",
-    "huggingface-hub>=1.24.0",
-    "lancedb>=0.34.0",
-    "langgraph>=1.2.9",
-    "numpy>=2.5.1",
-    "onnxruntime>=1.28.0",
-    "pyarrow>=25.0.0",
-    "pydantic-settings>=2.14.2",
-    "python-multipart>=0.0.32",
-    "tokenizers>=0.23.1",
-    "uvicorn[standard]>=0.51.0",
+    "numpy>=2.0.0",
+    "pydantic-settings>=2.7.0",
+    "python-multipart>=0.0.20",
+    "uvicorn[standard]>=0.34.0",
 ]
+
+[dependency-groups]
+dev = ["websockets>=15.0.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app", "app.api", "app.voice"]
