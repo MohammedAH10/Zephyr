@@ -1,0 +1,68 @@
+services:
+  - type: web
+    name: zephyr-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false
+      - key: ELEVENLABS_MODEL_ID
+        value: eleven_flash_v2_5
+      - key: ELEVENLABS_OUTPUT_FORMAT
+        value: mp3_22050_32
+      - key: ELEVENLABS_STREAM_FORMAT
+        value: pcm_16000
+      - key: ELEVENLABS_OPTIMIZE_STREAMING_LATENCY
+        value: "2"
+      - key: TTS_STREAMING
+        value: "true"
+      - key: TTS_MAX_CHARS
+        value: "600"
+      - key: GROQ_REASONING_EFFORT
+        value: low
+      - key: GROQ_STT_LANGUAGE
+        value: en
+      - key: LLM_MAX_TOKENS
+        value: "160"
+      - key: LLM_TEMPERATURE
+        value: "0.5"
+      - key: HISTORY_TURNS
+        value: "8"
+      - key: AGENT_TIMEOUT_SECONDS
+        value: "20"
+      - key: RESEARCH_TIMEOUT_SECONDS
+        value: "12"
+      - key: NEWS_TIMEOUT_SECONDS
+        value: "8"
+      - key: NEWS_WEB_SEARCH_ENABLED
+        value: "false"
+      - key: VAD_MIN_UTTERANCE_MS
+        value: "300"
+      - key: VAD_TRAILING_SILENCE_MS
+        value: "150"
+      - key: INTELLIGENCE_DB_PATH
+        value: ./data/intelligence.sqlite3
+      - key: VECTOR_DB_PATH
+        value: ./data/vector_db
+      - key: EMBEDDING_ONNX_FILE
+        value: onnx/model_quantized.onnx
+      - key: WAKE_PHRASES
+        value: zephyr,hey zephyr,ok zephyr,sapphire,hey sapphire,zeffer,hey zeffer,sever,hey sever
+      - key: ALLOW_DIRECT_WITHOUT_WAKE
+        value: "true"
+      - key: VAD_MIN_RMS
+        value: "550"
+      - key: VAD_NOISE_RATIO
+        value: "3"
+      - key: CORS_ORIGINS
+        value: https://zephyrlm.vercel.app
