@@ -1,0 +1,6 @@
+I want you to switch to this branch "InterfaceRestructoring" and make the ui responsive across all devices(mobile, tablets and desktop) because right now it is only for dexktop, and also i want you to make the orb change color base on when it is ['listening', 'processing in backround', responding'] choose the colors that matches the already ui colors so that it will not look wired.
+
+
+
+[@Zephyr](file:///home/mohammedah10/Documents/Zephyr/) This project, I hosted the frontend on vercel "zephyrlm.vercel.app
+" from its roots in /web dir, now i want you to guide me on how to host the backend on render.

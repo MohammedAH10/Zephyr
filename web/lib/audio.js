@@ -18,6 +18,11 @@ export const AudioEngine = {
   ttsSource: null,
   ttsGain: null,
   ttsToken: 0,
+  pcmSources: new Set(),
+  pcmNextTime: 0,
+  pcmSampleRate: 16000,
+  pcmStreamActive: false,
+  pcmEndResolve: null,
 
   async ensure() {
     if (!this.ctx) {
@@ -110,9 +115,9 @@ export const AudioEngine = {
     return new Promise((resolve, reject) => {
       const source = this.ctx.createBufferSource();
       source.buffer = audioBuf;
+      // The analyser is already connected to the destination. Connecting
+      // the source to it both plays the audio and drives the visualiser.
       source.connect(this.analyser);
-      source.connect(this.ttsGain);
-      this.ttsGain.connect(this.ctx.destination);
       source.onended = () => {
         if (token !== this.ttsToken) return;
         source.disconnect();
@@ -130,7 +135,86 @@ export const AudioEngine = {
     });
   },
 
+  /** Start a streaming PCM16 playback session (raw little-endian mono). */
+  async startPCMStream(sampleRate) {
+    await this.ensure();
+    this.stopPCMStream();
+    this.pcmStreamActive = true;
+    this.pcmSampleRate = sampleRate || 16000;
+    this.pcmNextTime = this.ctx.currentTime + 0.04;
+  },
+
+  /** Queue one PCM16 chunk behind the previously scheduled chunk. */
+  pushPCM(bytes) {
+    if (!this.pcmStreamActive || !this.ctx || !bytes || bytes.length < 2) return;
+
+    const sampleCount = Math.floor(bytes.length / 2);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const buffer = this.ctx.createBuffer(1, sampleCount, this.pcmSampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = view.getInt16(i * 2, true) / 32768;
+    }
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    // The analyser is already connected to the destination, so this both
+    // plays the audio and drives the cube visualiser.
+    source.connect(this.analyser);
+
+    const startAt = Math.max(this.ctx.currentTime + 0.02, this.pcmNextTime);
+    source.start(startAt);
+    this.pcmNextTime = startAt + buffer.duration;
+    this.pcmSources.add(source);
+    source.onended = () => {
+      this.pcmSources.delete(source);
+      try {
+        source.disconnect();
+      } catch (_) {
+        /* already disconnected */
+      }
+      this.maybeFinishPCM();
+    };
+  },
+
+  /** Mark the stream complete and resolve when the queued audio has played. */
+  endPCMStream() {
+    this.pcmStreamActive = false;
+    return new Promise((resolve) => {
+      this.pcmEndResolve = resolve;
+      this.maybeFinishPCM();
+    });
+  },
+
+  maybeFinishPCM() {
+    if (!this.pcmStreamActive && this.pcmSources.size === 0 && this.pcmEndResolve) {
+      const resolve = this.pcmEndResolve;
+      this.pcmEndResolve = null;
+      resolve();
+    }
+  },
+
+  stopPCMStream() {
+    this.pcmStreamActive = false;
+    this.pcmEndResolve = null;
+    for (const source of this.pcmSources) {
+      try {
+        source.stop();
+      } catch (_) {
+        /* already stopped */
+      }
+      try {
+        source.disconnect();
+      } catch (_) {
+        /* already disconnected */
+      }
+    }
+    this.pcmSources.clear();
+    this.pcmNextTime = 0;
+  },
+
   stopTTS() {
+    this.stopPCMStream();
     if (this.ttsSource) {
       try {
         this.ttsSource.stop();

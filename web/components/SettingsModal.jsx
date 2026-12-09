@@ -37,7 +37,8 @@ export default function SettingsModal() {
         />
         <button className="glass-button modal-save" onClick={save}>Save</button>
         <p className="modal-hint">
-          The Zephyr FastAPI backend runs on port 8000 (start it with python main.py). The UI reconnects after saving.
+          Defaults to <code>NEXT_PUBLIC_BACKEND_URL</code>. Saving here stores an override in this
+          browser, so use it to point at a local backend on port 8000.
         </p>
       </div>
     </div>
