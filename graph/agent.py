@@ -407,6 +407,8 @@ async def intelligence_response(state: AgentState) -> AgentState:
 
 async def live_paper_search(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
+    if not settings.live_research_enabled:
+        return {"papers": [], "paper_context": ""}
     try:
         papers = await asyncio.wait_for(
             search_papers(transcript, limit=4, include_repos=False),
@@ -487,10 +489,14 @@ async def fetch_code(state: AgentState) -> AgentState:
     if not papers:
         session = get_recent_session()
         papers = session.get("papers", []) if session else []
+    # Earlier research turns intentionally omit repositories for speed. Refresh
+    # those papers with opt-in code lookup when the user asks for implementations.
+    if papers and not any(paper.get("code_repos") for paper in papers):
+        papers = []
     if not papers:
         try:
             papers = await asyncio.wait_for(
-                search_papers(transcript, limit=3, include_repos=True),
+                search_papers(transcript or (get_recent_session() or {}).get("query", ""), limit=3, include_repos=True),
                 timeout=settings.research_timeout_seconds + 4,
             )
         except Exception:
