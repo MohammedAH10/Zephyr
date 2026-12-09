@@ -16,6 +16,7 @@ class VadTurn:
     audio_pcm: bytes
     duration_ms: int
     reason: str
+    speech_ms: int = 0
 
 
 @dataclass
@@ -55,6 +56,8 @@ class RealtimeVad:
         silence_end_ms: int = settings.vad_silence_end_ms,
         preroll_ms: int = settings.vad_preroll_ms,
         max_utterance_seconds: int = settings.vad_max_utterance_seconds,
+        min_utterance_ms: int = settings.vad_min_utterance_ms,
+        trailing_silence_ms: int = settings.vad_trailing_silence_ms,
     ):
         self.sample_rate = sample_rate
         self.frame_ms = frame_ms
@@ -64,6 +67,8 @@ class RealtimeVad:
         self.silence_end_frames = max(1, silence_end_ms // frame_ms)
         self.preroll_frames = max(1, preroll_ms // frame_ms)
         self.max_utterance_frames = max(1, int(max_utterance_seconds * 1000 / frame_ms))
+        self.min_utterance_ms = max(0, min_utterance_ms)
+        self.trailing_silence_frames = max(0, trailing_silence_ms // frame_ms)
 
         self._buffer = bytearray()
         self._pre_roll: deque[bytes] = deque(maxlen=self.preroll_frames)
@@ -71,6 +76,7 @@ class RealtimeVad:
         self._current: list[bytes] = []
         self._in_speech = False
         self._silence_frames = 0
+        self._voiced_frames = 0
         self._noise_floor = max(40.0, min_rms / 2)
 
     def accept_audio(self, chunk: bytes) -> list[VadTurn]:
@@ -92,10 +98,14 @@ class RealtimeVad:
             self._reset_turn_state()
             return None
 
-        audio = b"".join(self._current)
-        duration_ms = int(len(audio) / 2 / self.sample_rate * 1000)
+        turn = self._build_turn("flush")
         self._reset_turn_state()
-        return VadTurn(audio_pcm=audio, duration_ms=duration_ms, reason="flush")
+        return turn
+
+    def reset(self) -> None:
+        """Drop buffered audio and turn state (used while the assistant speaks)."""
+        self._buffer.clear()
+        self._reset_turn_state()
 
     def _process_frame(self, frame: bytes) -> VadTurn | None:
         rms = _rms_pcm16(frame)
@@ -108,6 +118,7 @@ class RealtimeVad:
                 if len(self._speech_candidate) >= self.speech_start_frames:
                     self._in_speech = True
                     self._current = list(self._pre_roll) + list(self._speech_candidate)
+                    self._voiced_frames = len(self._speech_candidate)
                     self._pre_roll.clear()
                     self._speech_candidate.clear()
             else:
@@ -119,24 +130,49 @@ class RealtimeVad:
         self._current.append(frame)
 
         if is_speech:
+            self._voiced_frames += 1
             self._silence_frames = 0
         else:
             self._update_noise_floor(rms)
             self._silence_frames += 1
 
         if self._silence_frames >= self.silence_end_frames:
-            return self._finish_turn("silence")
+            turn = self._build_turn("silence")
+            self._reset_turn_state()
+            return turn
 
         if len(self._current) >= self.max_utterance_frames:
-            return self._finish_turn("max_duration")
+            turn = self._build_turn("max_duration")
+            self._reset_turn_state()
+            return turn
 
         return None
 
-    def _finish_turn(self, reason: str) -> VadTurn:
-        audio = b"".join(self._current)
+    def _build_turn(self, reason: str) -> VadTurn | None:
+        speech_ms = self._voiced_frames * self.frame_ms
+
+        # Reject coughs, taps, and short noise blips before they reach
+        # Whisper. This is the main defence against "Thank you." replies.
+        if speech_ms < self.min_utterance_ms:
+            return None
+
+        frames = self._current
+        if self._silence_frames > self.trailing_silence_frames:
+            drop = self._silence_frames - self.trailing_silence_frames
+            if drop < len(frames):
+                frames = frames[:-drop]
+
+        audio = b"".join(frames)
+        if len(audio) < 2:
+            return None
+
         duration_ms = int(len(audio) / 2 / self.sample_rate * 1000)
-        self._reset_turn_state()
-        return VadTurn(audio_pcm=audio, duration_ms=duration_ms, reason=reason)
+        return VadTurn(
+            audio_pcm=audio,
+            duration_ms=duration_ms,
+            reason=reason,
+            speech_ms=speech_ms,
+        )
 
     def _reset_turn_state(self) -> None:
         self._pre_roll.clear()
@@ -144,6 +180,7 @@ class RealtimeVad:
         self._current = []
         self._in_speech = False
         self._silence_frames = 0
+        self._voiced_frames = 0
 
     def _update_noise_floor(self, rms: float) -> None:
         self._noise_floor = (self._noise_floor * 0.98) + (rms * 0.02)
@@ -169,7 +206,7 @@ class DirectedSpeechGate:
         cleaned = " ".join((transcript or "").split())
         normalized = cleaned.lower()
 
-        if not normalized:
+        if not normalized or len(cleaned) < 2:
             return DirectedSpeechDecision(False, "empty_transcript", transcript, cleaned)
 
         if self._is_deactivation(normalized):
@@ -180,7 +217,12 @@ class DirectedSpeechGate:
         if wake_phrase:
             self._activate()
             cleaned_transcript = self._strip_wake_phrase(cleaned, wake_phrase)
-            return DirectedSpeechDecision(True, "wake_phrase", transcript, cleaned_transcript or cleaned)
+            return DirectedSpeechDecision(
+                True,
+                "wake_phrase",
+                transcript,
+                cleaned_transcript or cleaned,
+            )
 
         if self.is_active:
             self._activate()
