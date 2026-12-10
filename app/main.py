@@ -22,6 +22,10 @@ async def lifespan(app: FastAPI):
     task = getattr(app.state, "warmup_task", None)
     if task and not task.done():
         task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            logger.debug("Startup warmup task cancelled during shutdown")
 
 
 app = FastAPI(title="Zephyr", version="0.3.0", lifespan=lifespan)
