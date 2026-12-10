@@ -9,6 +9,7 @@ from app.api.voice import router as voice_router
 from app.core.config import settings
 from app.services.warmup import warmup_services
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
