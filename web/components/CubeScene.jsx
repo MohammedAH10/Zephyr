@@ -19,6 +19,10 @@ const HEADROOM = 1.28;
 const MIN_DISTANCE = 8.2;
 const MAX_DISTANCE = 34;
 
+/* Global Animation speed multiplier, 1 is the original pace */
+const SPEED = 3
+
+
 const colourCache = new Map();
 
 /* Read every frame instead of only on phase change: the body class is applied by
@@ -167,7 +171,7 @@ export default function CubeScene() {
     let energy = 0;
     const animate = (now) => {
       rafId = requestAnimationFrame(animate);
-      const time = now * 0.001;
+      const time = now * 0.001 * SPEED;
       const phase = store.get().phase;
       const active = phase === "listening" || phase === "speaking";
       if (phase === "speaking" && AudioEngine.analyser) analyze(AudioEngine.analyser, Levels);
@@ -184,13 +188,13 @@ export default function CubeScene() {
       innerMaterial.color.copy(innerColour);
       glowMaterial.color.copy(phaseGlowColour(phase));
 
-      rings.forEach((ring, index) => { ring.material.color.copy(ringColour); ring.rotation.z += ring.userData.speed * 0.01; ring.scale.setScalar(1 + energy * (0.08 + index * 0.025)); });
+      rings.forEach((ring, index) => { ring.material.color.copy(ringColour); ring.rotation.z += ring.userData.speed * 0.01 * SPEED; ring.scale.setScalar(1 + energy * (0.08 + index * 0.025)); });
       const pulse = 1 + Math.sin(time * 2.5) * 0.026 + energy * 0.26;
       inner.scale.setScalar(pulse); shell.scale.setScalar(1 + energy * 0.11);
-      shell.rotation.y += 0.004; shell.rotation.x = Math.sin(time * 0.55) * 0.18;
-      particles.rotation.y -= 0.0008 + energy * 0.002; particles.rotation.z = Math.sin(time * 0.18) * 0.16;
+      shell.rotation.y += 0.004 * SPEED; shell.rotation.x = Math.sin(time * 0.55) * 0.18;
+      particles.rotation.y -= (0.0008 + energy * 0.002) * SPEED; particles.rotation.z = Math.sin(time * 0.18) * 0.16;
       glowMaterial.opacity = 0.6 + energy * 0.35; glow.scale.setScalar(1 + energy * 0.28);
-      core.rotation.y += 0.002;
+      core.rotation.y += 0.002 * SPEED;
       field.rotation.y = time * 0.008;
       renderer.render(scene, camera);
     };
