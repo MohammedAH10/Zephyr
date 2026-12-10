@@ -31,7 +31,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(voice_router)
-app.include_router(intelligence_router)
 
 
 @app.get("/health")
