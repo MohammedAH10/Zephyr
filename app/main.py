@@ -15,8 +15,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Start warming the STT/LLM/TTS connections while the server boots.
-    # The realtime handler waits for this task before the first turn.
+    """Warm external voice providers in the background during startup."""
     app.state.warmup_task = asyncio.create_task(warmup_services())
     yield
     task = getattr(app.state, "warmup_task", None)

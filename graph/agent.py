@@ -13,8 +13,6 @@ from app.services.paper_research import (
     save_session,
     search_papers,
 )
-from app.services.research_loop import format_intelligence_context
-from app.services.research_store import research_store
 
 OFFER_MESSAGE = (
     "I've picked up some of the latest developments in AI, ML, and tech in general. "
@@ -335,20 +333,6 @@ async def summarize_briefing(state: AgentState) -> AgentState:
 
 async def retrieve_intelligence(state: AgentState) -> AgentState:
     transcript = state.get("transcript", "")
-
-    results = research_store.search(transcript, limit=5)
-
-    if not results and any(
-        word in transcript.lower()
-        for word in ["today", "latest", "recent", "important", "find", "search", "paper"]
-    ):
-        results = research_store.important(limit=5, min_score=0.0)
-
-    if results:
-        return {
-            "intelligence_context": format_intelligence_context(results),
-            "live": False,
-        }
 
     if not settings.live_research_enabled:
         return {"intelligence_context": "", "live": False}
