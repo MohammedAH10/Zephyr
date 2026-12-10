@@ -35,5 +35,6 @@ app.include_router(voice_router)
 
 
 @app.get("/health")
-async def health():
+async def health() -> dict[str, str]:
+    """Report that the HTTP process is ready to accept requests."""
     return {"status": "ok"}
