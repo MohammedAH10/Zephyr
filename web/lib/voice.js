@@ -298,7 +298,10 @@ export async function sendPrompt(text) {
 }
 
 export async function checkHealth() {
-  const { backendUrl } = store.get();
+  const { backendUrl, backend } = store.get();
+  // Keep an established connection indicator steady during background checks,
+  // but show progress on first load and while recovering from an outage.
+  if (backend !== "online") store.set({ backend: "connecting" });
   try {
     const res = await fetch(backendUrl + "/health", { signal: AbortSignal.timeout(2500) });
     if (!res.ok) throw new Error(String(res.status));

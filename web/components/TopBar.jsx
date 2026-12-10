@@ -13,8 +13,8 @@ const ICONS = {
 };
 
 const LABELS = {
-  online: "Backend online",
-  offline: "Backend offline",
+  online: "Connected",
+  offline: "Disconnected",
   connecting: "Connecting",
 };
 
