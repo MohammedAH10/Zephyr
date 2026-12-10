@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.intelligence import router as intelligence_router
 from app.api.voice import router as voice_router
 from app.core.config import settings
 from app.services.warmup import warmup_services
