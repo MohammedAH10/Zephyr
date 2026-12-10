@@ -1,6 +1,7 @@
 "use client";
 
-const DEFAULT_BACKEND = "http://127.0.0.1:8000";
+const ENV_BACKEND = process.env.NEXT_PUBLIC_BACKEND_URL || "";
+const DEFAULT_BACKEND = ENV_BACKEND.replace(/\/+$/, "") || "http://127.0.0.1:8000";
 
 function loadBackendUrl() {
   if (typeof window === "undefined") return DEFAULT_BACKEND;

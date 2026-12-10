@@ -1,91 +1,63 @@
 # Zephyr
 
-Voice assistant. Speak a question, hear the answer spoken back.
+Voice-activated AI research assistant.
 
-## Stack
+- **STT:** Groq `whisper-large-v3-turbo`
+- **LLM:** Groq `openai/gpt-oss-20b` (low reasoning effort for voice)
+- **TTS:** ElevenLabs `eleven_flash_v2_5`, streamed as PCM
+- **Backend:** FastAPI + LangGraph
+- **Frontend:** Next.js in `web/`
 
-| Piece | Service |
-| --- | --- |
-| Speech to text | Groq `whisper-large-v3-turbo` |
-| Chat | Groq `openai/gpt-oss-20b` |
-| Speech synthesis | ElevenLabs |
-
-## Setup
+## Run the backend
 
 ```bash
-uv sync
-cp .env.example .env    # then fill in the three API keys
+cp .env.example .env        # add your Groq + ElevenLabs keys
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+or:
+
+```bash
 ./scripts/start_backend.sh
 ```
 
-The backend logs a warning at startup if a credential does not look like a
-valid key, so a bad key shows up immediately rather than mid-conversation.
+Health check: `GET /health`
 
-## Running
+## Latency notes
+
+The pipeline is tuned for a fast spoken turn:
+
+1. VAD stops the turn after 450 ms of silence and trims the tail to 150 ms.
+2. Whisper runs with `language=en`, `temperature=0`, and a short prompt so
+   short/noisy clips do not turn into hallucinated sentences.
+3. Known Whisper hallucinations ("Thank you.", ".", "Thanks for watching")
+   are dropped before they reach the agent.
+4. Ordinary questions take the fast chat path. Live arXiv/news lookups only
+   run when the user explicitly asks for research, code, or a briefing.
+5. The LLM reply is shown immediately, then ElevenLabs streams raw PCM audio
+   to the browser as it is generated (`response_audio_start/chunk/end`).
+6. The microphone is muted while Zephyr speaks, so it never transcribes its
+   own voice.
+
+If a turn still feels slow, check:
+
+- `ELEVENLABS_OUTPUT_FORMAT` — `mp3_44100_128` is much slower than
+  `mp3_22050_32`. Streaming uses `ELEVENLABS_STREAM_FORMAT=pcm_16000`.
+- `LLM_MAX_TOKENS` — keep it around 160 for chat.
+- `AGENT_TIMEOUT_SECONDS`, `RESEARCH_TIMEOUT_SECONDS`,
+  `NEWS_TIMEOUT_SECONDS` — hard ceilings for external sources.
+- `NEWS_WEB_SEARCH_ENABLED=false` — DuckDuckGo adds several seconds and is
+  not needed for the default briefing.
+
+## Render free tier
+
+Free Render web services spin down after inactivity. The first request after
+a spin-down pays a cold start (often 30–60 s). Keep the service warm with an
+uptime monitor (UptimeRobot, Better Stack, etc.) pinging `/health` every
+10 minutes, or use:
 
 ```bash
-./scripts/start_backend.sh          # background, logs to /tmp/zephyr-backend.log
-uv run uvicorn app.main:app --reload # or in the foreground
+./scripts/keep_warm.sh https://your-service.onrender.com/health
 ```
 
-Then open the Next.js UI in `web/`:
-
-```bash
-cd web && npm run dev
-```
-
-It talks to `http://127.0.0.1:8000` by default; the URL is editable from the
-UI's settings panel.
-
-## Checks
-
-```bash
-uv run python scripts/test_offline.py                        # 33 checks, no API calls
-uv run python scripts/verify_voice.py clip.wav --save out.mp3 # one real turn, end to end
-cd web && node tests/audio_queue.test.mjs                    # 8 checks on the audio queue
-```
-
-`verify_voice.py` streams a 16 kHz mono WAV over the real WebSocket exactly
-as the browser does and prints every message that comes back, so it exercises
-the same path the UI uses.
-
-## How a turn works
-
-1. The browser streams raw PCM16 audio and the server slices it into 20 ms
-   frames, cutting a turn on 450 ms of silence against an adaptive noise
-   floor. A short pre-roll is kept so the first syllable survives, and the
-   dead air that ended the turn is trimmed off the tail.
-2. The utterance is recognized in one pass and sent to the model, with the
-   last few exchanges of this connection for context.
-3. The reply is synthesized with ElevenLabs and streamed back as it is
-   produced: one `response_audio_delta` per chunk carrying its index and
-   sample rate, then `response_audio_end`. The browser queues those chunks
-   and plays them back to back, so speech starts well before the reply is
-   finished.
-
-Nothing touches the disk at any point.
-
-Mic audio is dropped while a turn is in flight so Zephyr cannot answer its
-own voice through the speakers. Typed prompts skip recognition entirely.
-
-`ELEVENLABS_OUTPUT_FORMAT` must be a `pcm_*` format for streaming to work,
-since an mp3 chunk is not independently decodable. Setting an mp3 format
-still works but sends the reply as one message, so playback waits for the
-whole thing.
-
-## Turning it down
-
-If the mic cuts people off or interrupts too eagerly, these are the knobs:
-
-| Setting | Effect |
-| --- | --- |
-| `VAD_SILENCE_END_MS` | longer waits before deciding you stopped talking |
-| `VAD_MIN_RMS` | raise to ignore a noisy room, lower for a quiet mic |
-| `VAD_SPEECH_START_MS` | longer run of sound required to start a turn |
-| `VAD_MAX_UTTERANCE_SECONDS` | splits very long questions |
-| `LLM_MAX_TOKENS` | shorter replies synthesize faster |
-
-`PRETRANSCRIBE_ENABLED` re-runs recognition while you are still speaking so
-only the tail is left to transcribe. It is off by default and not recommended:
-it does not measurably speed anything up, garbles words at the split, and the
-extra requests exceed the 20 requests/min limit Groq enforces on Whisper.
+The server also pre-warms Whisper, the LLM, and ElevenLabs at startup.

@@ -4,7 +4,7 @@
  * The message handler must never block on playback, and there must be exactly
  * one socket at a time — both were sources of the flaky behavior. */
 
-import { AudioEngine, SAMPLE_RATE } from "./audio";
+import { AudioEngine } from "./audio";
 import { store, pushDialog, toast } from "./store";
 
 const RECONNECT_BASE_MS = 1200;
@@ -16,8 +16,13 @@ let reconnectTimer = null;
 let reconnectDelay = RECONNECT_BASE_MS;
 let pendingPrompt = null;
 let playSeq = 0;
-/* Serialises streamed TTS chunk handling so audio is queued in order. */
-let ttsChain = Promise.resolve();
+
+/* Mic gating: while Zephyr is speaking, do not send microphone audio.
+ * Otherwise the assistant hears its own TTS and answers itself. */
+let micMuted = false;
+let pcmQueue = [];
+let pcmReady = true;
+let pcmStartPromise = null;
 
 function wsUrl() {
   return store.get().backendUrl.replace(/^http/, "ws") + "/voice/realtime";
@@ -25,13 +30,6 @@ function wsUrl() {
 
 function setPhase(phase) {
   if (store.get().phase !== phase) store.set({ phase });
-}
-
-/** Set the phase only when it actually changes; returns true if it did. */
-function setPhaseIfChanged(phase) {
-  if (store.get().phase === phase) return false;
-  store.set({ phase });
-  return true;
 }
 
 function connect() {
@@ -95,9 +93,70 @@ function flushPendingPrompt() {
   }
 }
 
+function base64ToBytes(audioBase64) {
+  const raw = atob(audioBase64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+function finishPlayback() {
+  micMuted = false;
+  pcmQueue = [];
+  pcmReady = true;
+  pcmStartPromise = null;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify({ type: "playback_done" }));
+    } catch (_) {
+      /* ignore */
+    }
+  }
+  setPhase(listening ? "listening" : "idle");
+}
+
+function startPcmPlayback(sampleRate) {
+  pcmQueue = [];
+  pcmReady = false;
+  pcmStartPromise = AudioEngine.startPCMStream(sampleRate || 16000)
+    .then(() => {
+      pcmReady = true;
+      for (const chunk of pcmQueue) AudioEngine.pushPCM(chunk);
+      pcmQueue = [];
+    })
+    .catch((err) => {
+      console.error("PCM playback start failed:", err);
+      pcmReady = true;
+    });
+  return pcmStartPromise;
+}
+
+function endPcmPlayback() {
+  const seq = ++playSeq;
+  const finish = () =>
+    AudioEngine.endPCMStream()
+      .then(() => {
+        if (seq === playSeq) finishPlayback();
+      })
+      .catch((err) => {
+        console.error("PCM playback failed:", err);
+        if (seq === playSeq) finishPlayback();
+      });
+
+  if (pcmStartPromise) {
+    pcmStartPromise.then(finish);
+  } else {
+    finish();
+  }
+}
+
 function handleMessage(payload) {
   switch (payload.type) {
     case "ready":
+      break;
+
+    case "status":
+      if (payload.state === "thinking") setPhase("processing");
       break;
 
     case "speech_ended":
@@ -114,7 +173,8 @@ function handleMessage(payload) {
       break;
 
     case "ignored":
-      if (payload.reason === "too_short") return;
+      if (payload.reason === "too_short" || payload.reason === "no_speech") return;
+      if (payload.reason === "busy") toast("Still working on the last one");
       if (listening) setPhase("listening");
       break;
 
@@ -122,55 +182,67 @@ function handleMessage(payload) {
       pushDialog("zephyr", payload.text);
       break;
 
-    case "response_audio_delta": {
-      const bytes = Uint8Array.from(atob(payload.audio_base64), (c) => c.charCodeAt(0));
-      setPhaseIfChanged("speaking");
-      // Chained so chunks are queued in arrival order even though each push
-      // awaits the audio context.
-      ttsChain = ttsChain
-        .then(() =>
-          AudioEngine.pushTTSChunk(
-            new Int16Array(bytes.buffer),
-            payload.sample_rate || 22050,
-            payload.index || 0
-          )
-        )
-        .catch((err) => console.error("TTS chunk failed:", err));
+    case "response_audio_start": {
+      micMuted = true;
+      AudioEngine.stopTTS();
+      setPhase("speaking");
+      startPcmPlayback(payload.sample_rate);
+      break;
+    }
+
+    case "response_audio_chunk": {
+      const bytes = base64ToBytes(payload.audio_base64 || "");
+      if (!bytes.length) return;
+      if (pcmReady) {
+        AudioEngine.pushPCM(bytes);
+      } else {
+        pcmQueue.push(bytes);
+      }
       break;
     }
 
     case "response_audio_end": {
-      ttsChain = ttsChain
-        .then(() => AudioEngine.endTTSStream())
-        .then(() => setPhase(listening ? "listening" : "idle"));
+      if (payload.error) {
+        AudioEngine.stopPCMStream();
+        pcmQueue = [];
+        pcmReady = true;
+        pcmStartPromise = null;
+        finishPlayback();
+        break;
+      }
+      endPcmPlayback();
       break;
     }
 
     case "response_audio": {
-      const bytes = Uint8Array.from(atob(payload.audio_base64), (c) => c.charCodeAt(0));
+      micMuted = true;
+      AudioEngine.stopPCMStream();
       setPhase("speaking");
+      const bytes = base64ToBytes(payload.audio_base64 || "");
       const seq = ++playSeq;
       AudioEngine.playTTS(bytes, payload.media_type || "audio/mpeg")
         .then(() => {
-          if (seq === playSeq) setPhase(listening ? "listening" : "idle");
+          if (seq === playSeq) finishPlayback();
         })
         .catch((err) => {
           console.error("TTS playback failed:", err);
           if (seq === playSeq) {
             toast(
-              "Couldn't decode TTS audio. Try setting ELEVENLABS_OUTPUT_FORMAT=pcm_22050 in .env",
+              "Couldn't decode TTS audio. Try setting ELEVENLABS_OUTPUT_FORMAT=mp3_22050_32 in .env",
               true
             );
-            setPhase(listening ? "listening" : "idle");
+            finishPlayback();
           }
         });
       break;
     }
 
     case "error":
-      // A failed turn can leave queued audio behind and the phase on
-      // "processing", so clear both.
-      AudioEngine.stopTTSStream();
+      micMuted = false;
+      pcmQueue = [];
+      pcmReady = true;
+      pcmStartPromise = null;
+      AudioEngine.stopTTS();
       toast(payload.message || "Backend error", true);
       setPhase(listening ? "listening" : "idle");
       break;
@@ -181,6 +253,7 @@ export async function startListening() {
   try {
     await AudioEngine.ensure();
     await AudioEngine.startMic((pcm) => {
+      if (micMuted) return;
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(pcm);
     });
     listening = true;
@@ -194,6 +267,10 @@ export async function startListening() {
 
 export function stopListening() {
   listening = false;
+  micMuted = false;
+  pcmQueue = [];
+  pcmReady = true;
+  pcmStartPromise = null;
   AudioEngine.stopMic();
   AudioEngine.stopTTS();
   if (ws && ws.readyState === WebSocket.OPEN) {
